@@ -123,10 +123,10 @@ test('rebar moves protected tuplets intact, carries following notes, rejects too
 });
 
 test('meter capacity failure in a secondary staff is atomic', () => {
- const original = apply(Array.from({ length: 32 }, () => ({ midi: 60, duration: 'whole' })), {}, [{ id: 'bass', clef: 'bass', steps: Array.from({ length: 64 }, () => ({ midi: 36, duration: 'half' })) }]);
+ const original = apply(Array.from({ length: m.MAX_EVENTS/2 }, () => ({ midi: 60, duration: 'whole' })), {}, [{ id: 'bass', clef: 'bass', steps: Array.from({ length: m.MAX_EVENTS }, () => ({ midi: 36, duration: 'half' })) }]);
  assert.equal(original.score.staffs.length, 2);
  const rejected = reduce(original, { type: 'meter', value: { numerator: 3, denominator: 4 } });
- assert.equal(rejected.score, original.score); assert.equal(rejected.past, original.past); assert.match(rejected.message, /64/);
+ assert.equal(rejected.score, original.score); assert.equal(rejected.past, original.past); assert.match(rejected.message, new RegExp(String(m.MAX_EVENTS)));
 });
 
 test('new metadata has source linkage and legacy defaults; malformed or executable metadata is rejected', () => {

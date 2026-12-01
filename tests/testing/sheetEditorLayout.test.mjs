@@ -17,12 +17,12 @@ test('default F3–F6 pointer geometry stays anchored to E4 independently of ful
  assert.ok(m.PITCH_OPTIONS.some(p=>m.pitchKey(p)==='F3'));assert.ok(m.PITCH_OPTIONS.some(p=>m.pitchKey(p)==='F6'));
  assert.equal(m.shiftPitch(53,-1),52);assert.equal(m.shiftPitch(89,1),91);assert.equal(m.shiftPitch(0,-1),0);assert.equal(m.shiftPitch(127,1),127);
 });
-test('wide scores format, parse and play structurally without widening production validation',()=>{
+test('wide scores format, parse and survive production validation across the full MIDI range',()=>{
  const values=[0,30,52,53,89,102,104,127];
  const state=imported(values.map(midi=>({midi,beats:1}))),steps=m.scoreSteps(state.events);
  assert.deepEqual(steps.map(s=>s.midi),values);assert.deepEqual(parseSheetCode(sheetEditorCode(state.events)).steps.map(s=>s.midi),values);
  assert.equal(steps.reduce((n,s)=>n+s.beats,0),8);
- assert.throws(()=>restoreVictoryNotes([{midi:0,beats:1}]));assert.throws(()=>restoreVictoryNotes([{midi:127,beats:1}]));
+ assert.deepEqual(restoreVictoryNotes(steps).map(note=>note.midi),values);
  assert.equal(m.validMidi(NaN),false);
  const chord=imported([{midi:0,pitches:[0,30,52,53,89,102,104,127],beats:4}]);assert.equal(m.scoreSteps(chord.events)[0].pitches.length,8);
  for(const midi of [-1,128,60.5])assert.throws(()=>parseSheetCode(codeFor([{midi,beats:4}])));

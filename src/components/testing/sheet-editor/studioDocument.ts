@@ -1,6 +1,6 @@
 import { melodyPayload, recordDraft } from '../../brodle/lib/melodyLibrary';
 import type { MelodyRecord, StudioDocument } from '../../brodle/lib/melodyLibrary';
-import { TIME_SIGNATURES, validateTriplets } from '../../brodle/lib/musicGame';
+import { validateTriplets, stepTicks, RHYTHM_TICKS, tempoBeatFactor } from '../../brodle/lib/musicGame';
 import type { TimeSignature } from '../../brodle/lib/musicGame';
 import type { ComposerDraft } from '../../brodle/creator/melodyComposer';
 import type { VictoryStep } from '../../brodle/lib/victoryMusic';
@@ -10,7 +10,7 @@ import type { Meter } from './sheetEditorRhythm';
 import type { Score, ScoreState } from './scoreModel';
 import { parseSheetCode } from './sheetEditorCodeParser';
 import { scoreCodeSnapshot } from './sheetEditorCode';
-import { eventTones, eventTicks, pitchMidi, NOTE_TICKS, TICKS_PER_BEAT, meterName, tempoBeatTicks, validPitch } from './sheetEditorModel';
+import { eventTones, eventTicks, pitchMidi, NOTE_TICKS, TICKS_PER_BEAT, meterName, tempoBeatTicks, validPitch, timedEvents, swingPairs, measureTicks } from './sheetEditorModel';
 
 export type StudioTrack = 'main' | 'final';
 export type StudioDraft = { title: string; source: string; hint: string; document: StudioDocument };
@@ -44,7 +44,7 @@ export function parseStudioDraft(raw: unknown): StudioDraft {
   if (typeof value.title !== 'string' || value.title.length > 160 || typeof value.source !== 'string' || value.source.length > 200 || typeof value.hint !== 'string' || value.hint.length > 300 || value.document?.version !== 1) throw new Error('Invalid studio draft.');
   for (const track of ['main', 'final'] as const) {
     const part = value.document[track];
-    if (!part || typeof part.score !== 'string' || part.score.length > 100000 || (part.codeDraft !== null && (typeof part.codeDraft !== 'string' || part.codeDraft.length > 100000))) throw new Error('Invalid studio score.');
+    if (!part || typeof part.score !== 'string' || part.score.length > 250000 || (part.codeDraft !== null && (typeof part.codeDraft !== 'string' || part.codeDraft.length > 250000))) throw new Error('Invalid studio score.');
     studioSession(part);
   }
   const part = (track: StudioTrack): StudioDocument['main'] => {
@@ -55,17 +55,18 @@ export function parseStudioDraft(raw: unknown): StudioDraft {
 }
 function partNotes(score: Score, staffIndex: number, challenge: boolean) {
   const events = score.staffs[staffIndex].events;
-  const stored = events.map(event => {
+  const spans = timedEvents(events);
+  const positions = score.swing ? swingPairs(spans.map(span => ({ ...span, eligible: span.event.duration === 'eighth' && !span.event.dotted && !span.event.tuplet })), TICKS_PER_BEAT, measureTicks(score.meter)) : new Map();
+  const stored = events.map((event, index) => {
     const tones = eventTones(event), pitches = tones.map(t => pitchMidi(t.spelling)).sort((a,b) => a-b);
     if (challenge && pitches.length > 1) throw new Error('Game melody must use single notes. Chords can go in Victory melody.');
-    if (pitches.some(p => p < 31 || p > 103)) throw new Error('For Brodle, keep notes between G1 and G7.');
-    if (event.tuplet && (event.tuplet.count !== 3 || event.tuplet.inTimeOf !== 2 || !['eighth','quarter'].includes(event.duration))) throw new Error('For Brodle, tuplets must be eighth-note or quarter-note triplets. Other tuplets remain saved in your draft.');
-    return { midi: pitches[0] ?? null, ...(pitches.length > 1 ? { pitches } : {}), ...(event.staccato ? {staccato:true} : {}), ...(event.arpeggio ? {arpeggio:event.arpeggio} : {}), ...(tones.some(t=>t.tieToNext)?{tieToNext:tones.filter(t=>t.tieToNext).map(t=>pitchMidi(t.spelling)).sort((a,b)=>a-b)}:{}), beats: NOTE_TICKS[event.duration] / TICKS_PER_BEAT * (event.dotted ? 1.5 : 1), ...(event.tuplet ? { triplet: event.tuplet.index } : {}) };
+
+    return { midi: pitches[0] ?? null, ...(positions.has(index) ? { swing: positions.get(index) } : {}), ...(pitches.length > 1 ? { pitches } : {}), ...(event.staccato ? {staccato:true} : {}), ...(event.arpeggio ? {arpeggio:event.arpeggio} : {}), ...(tones.some(t=>t.tieToNext)?{tieToNext:tones.filter(t=>t.tieToNext).map(t=>pitchMidi(t.spelling)).sort((a,b)=>a-b)}:{}), beats: NOTE_TICKS[event.duration] / TICKS_PER_BEAT * (event.dotted ? 1.5 : 1), ...(event.tuplet ? (event.tuplet.count===3 && event.tuplet.inTimeOf===2 && ['eighth','quarter'].includes(event.duration) && (spans[index].start - (event.tuplet.index-1)*eventTicks(event)) % (TICKS_PER_BEAT/24)===0 ? {triplet:event.tuplet.index} : {tuplet:{...event.tuplet}}) : {}) };
   });
   const notes = restoreVictoryNotes(stored);
   validateTriplets(notes, true);
   // Prove that the adapter did not change performed timing.
-  const ticks = stored.reduce((sum, step) => sum + step.beats * TICKS_PER_BEAT * (step.triplet ? 2/3 : 1), 0);
+  const ticks = notes.reduce((sum, note) => sum + stepTicks(note) * TICKS_PER_BEAT / RHYTHM_TICKS, 0);
   const sourceTicks = events.slice(0, stored.length).reduce((sum, event) => sum + eventTicks(event), 0);
   if (ticks !== sourceTicks) throw new Error('This rhythm cannot yet be used in Brodle.');
   return notes;
@@ -73,19 +74,17 @@ function partNotes(score: Score, staffIndex: number, challenge: boolean) {
 export function studioComposer(draft: StudioDraft): ComposerDraft {
   const main = studioSession(draft.document.main).state.score, final = studioSession(draft.document.final).state.score;
   if (main.staffs.length !== 1 || main.staffs[0].clef !== 'treble') throw new Error('Game melody needs exactly one staff in Treble clef.');
-  if (final.staffs.length > 2) throw new Error('Victory melody currently supports up to two staffs in Brodle.');
   const timeSignature = meterName(main.meter);
-  if (!TIME_SIGNATURES.includes(timeSignature as TimeSignature)) throw new Error('Choose a time signature supported by Brodle before submitting.');
-  const hasFinal = final.staffs.some(staff => staff.events.some(event => eventTones(event).length));
-  if (hasFinal && meterName(final.meter) !== timeSignature) throw new Error('Use the same time signature for Main and Victory melody before submitting.');
+  const hasFinal = final.staffs.some(staff => staff.events.some(event => event.authored || eventTones(event).length));
   const bpm = (score: Score) => {
     const value = score.bpm * tempoBeatTicks(score.tempoBeat) / TICKS_PER_BEAT;
-    if (!Number.isInteger(value) || value < 20 || value > 400) throw new Error('This tempo beat needs a whole-number equivalent between 20 and 400 quarter-note BPM for Brodle.');
     return value;
   };
-  if (hasFinal && final.staffs.some(staff => !['treble','bass'].includes(staff.clef))) throw new Error('Use Treble or Bass clefs for Victory melody before submitting.');
-  return { title: draft.title, source: draft.source, hint: draft.hint, melody: partNotes(main, 0, true), bpm: bpm(main), key: main.key, timeSignature: timeSignature as TimeSignature,
-    ...(hasFinal ? { finalMelody: partNotes(final, 0, false), finalBass: final.staffs[1] ? partNotes(final, 1, false) : [], finalBpm: bpm(final), finalKey: final.key, finalClef: final.staffs[0].clef as 'treble' | 'bass', finalBassClef: (final.staffs[1]?.clef ?? 'bass') as 'treble' | 'bass' } : {}) };
+  return { title: draft.title, source: draft.source, hint: draft.hint, melody: partNotes(main, 0, true), bpm: bpm(main), ...(main.tempoBeat.duration!=='quarter'||main.tempoBeat.dotted ? {tempoBeat:main.tempoBeat}:{}), key: main.key, timeSignature: timeSignature as TimeSignature,
+    ...(hasFinal ? { finalMelody: partNotes(final, 0, false), finalBass: final.staffs[1] ? partNotes(final, 1, false) : [], finalBpm: bpm(final), finalKey: final.key, finalClef: final.staffs[0].clef, finalBassClef: final.staffs[1]?.clef ?? 'bass',
+      ...(final.staffs.length>2 ? {finalExtraParts:final.staffs.slice(2).map((staff,index)=>({clef:staff.clef,notes:partNotes(final,index+2,false)}))}:{}),
+      ...(meterName(final.meter)!==timeSignature ? {finalTimeSignature:meterName(final.meter) as TimeSignature}:{}),
+      ...(final.tempoBeat.duration!=='quarter'||final.tempoBeat.dotted ? {finalTempoBeat:final.tempoBeat}:{}) } : {}) };
 }
 export function studioSubmissionIssue(draft: StudioDraft): string {
   if (!draft.title.trim()) return 'Add a title before submitting.';
@@ -106,12 +105,18 @@ export function studioFromRecord(row: MelodyRecord): StudioDraft {
   if (row.studio_document) return parseStudioDraft({ title: row.title, source: row.source, hint: row.hint, document: row.studio_document });
   const old = recordDraft(row), result = emptyStudioDraft();
   const convert = (main: boolean) => {
-    const parts: VictoryStep[][] = main ? [old.melody] : [old.finalMelody ?? [], old.finalBass ?? []].filter(part => part.length);
+    const parts: VictoryStep[][] = main ? [old.melody] : [old.finalMelody ?? [], old.finalBass ?? [],...(old.finalExtraParts??[]).map(part=>part.notes)].filter(part => part.length);
     if (!parts.length || !parts.some(part => part.some(step => step.midi !== null))) return result.document.final;
-    const input = { bpm: main ? old.bpm : old.finalBpm ?? old.bpm, key: main ? old.key : old.finalKey ?? old.key, meter: { numerator: Number(old.timeSignature.split('/')[0]), denominator: Number(old.timeSignature.split('/')[1]) as Meter['denominator'] }, staffs: parts.map((steps, index) => ({ id: 'staff-'+(index+1), clef: main ? 'treble' as const : index ? old.finalBassClef ?? 'bass' : old.finalClef ?? 'treble', steps: steps.map((step, stepIndex) => ({ midi: step.midi, ...(step.pitches ? { pitches: step.pitches } : {}), beats: step.beats, ...(step.staccato ? {staccato:true} : {}), ...(step.arpeggio ? {arpeggio:step.arpeggio} : {}), ...(step.tieToNext ? {tieToNext:step.tieToNext} : {}), ...(step.triplet ? { duration: step.beats === .5 ? 'eighth' as const : 'quarter' as const, tuplet: { id: 'legacy-'+(stepIndex - (step.triplet - 1)), count: 3, inTimeOf: 2, index: step.triplet } } : {}) })) })) };
+    const input = { ...(parts.some(part => part.some(step => step.swing)) ? { swing: true } : {}), bpm: (main ? old.bpm : old.finalBpm ?? old.bpm) / tempoBeatFactor(main?old.tempoBeat:old.finalTempoBeat), tempoBeat:main?old.tempoBeat:old.finalTempoBeat, key: main ? old.key : old.finalKey ?? old.key, meter: { numerator: Number((!main&&old.finalTimeSignature?old.finalTimeSignature:old.timeSignature).split('/')[0]), denominator: Number((!main&&old.finalTimeSignature?old.finalTimeSignature:old.timeSignature).split('/')[1]) as Meter['denominator'] }, staffs: parts.map((steps, index) => ({ id: 'staff-'+(index+1), clef: main ? 'treble' as const : index>1 ? old.finalExtraParts?.[index-2]?.clef ?? 'treble' : index ? old.finalBassClef ?? 'bass' : old.finalClef ?? 'treble', steps: steps.map((step, stepIndex) => ({ midi: step.midi, ...(step.pitches ? { pitches: step.pitches } : {}), beats: step.beats, ...(step.staccato ? {staccato:true} : {}), ...(step.arpeggio ? {arpeggio:step.arpeggio} : {}), ...(step.tieToNext ? {tieToNext:step.tieToNext} : {}), ...(step.tuplet ? {tuplet:{...step.tuplet}} : {}), ...(step.triplet ? { duration: step.beats === .5 ? 'eighth' as const : 'quarter' as const, tuplet: { id: 'legacy-'+(stepIndex - (step.triplet - 1)), count: 3, inTimeOf: 2, index: step.triplet } } : {}) })) })) };
     // Legacy scores may stop inside a bar; the editor import pads them.
     const score = importScore(initialScore(), input, 'legacy:');
     if (!score) throw new Error('This older melody cannot be opened losslessly in Studio. Open it in the classic composer.');
+    const swingPattern = (notes: readonly VictoryStep[]) => {
+      let tick = 0;
+      return JSON.stringify(notes.flatMap(note => { const start = tick; tick += stepTicks(note); return note.swing ? [[start, note.swing]] : []; }));
+    };
+    if (parts.some((part, index) => swingPattern(part) !== swingPattern(partNotes(score, index, main))))
+      throw new Error('This swing pattern cannot be opened losslessly in Studio. Open it in the classic composer.');
     return studioScoreDocument(score, null);
   };
   return { title: row.title, source: row.source, hint: row.hint, document: { version: 1, main: convert(true), final: convert(false) } };

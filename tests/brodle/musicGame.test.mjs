@@ -71,7 +71,7 @@ test('G major implies F-sharp and writes F natural with a natural sign', () => {
 test('every piano pitch survives notation in each supported major and minor key', () => {
   const keys = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#',
     'Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'];
-  const notes = Array.from({ length: 73 }, (_, index) => index + 31);
+  const notes = Array.from({ length: 128 }, (_, index) => index);
   for (const key of keys) assert.deepEqual(soundingPitches(parse(notes, key)), notes, key);
 });
 
@@ -190,7 +190,7 @@ test('exported constants compile and preserve the authored melody exactly', asyn
 test('composer drafts restore independently and reject damaged data', () => {
   const draft = { bpm: 180, key: 'F#m', timeSignature: '6/8', melody: [makeStep(null, 'eighth', false), makeStep(66, 'half', true)] };
   assert.deepEqual(parseComposerDraft(JSON.stringify(draft)), draft);
-  for (const invalid of [null, '{broken', JSON.stringify({ ...draft, bpm: 0 }), JSON.stringify({ ...draft, key: 'Invalid' }), JSON.stringify({ ...draft, timeSignature: '0/0' }), JSON.stringify({ ...draft, melody: [{ midi: 104, beats: 1 }] })]) {
+  for (const invalid of [null, '{broken', JSON.stringify({ ...draft, bpm: 0 }), JSON.stringify({ ...draft, key: 'Invalid' }), JSON.stringify({ ...draft, timeSignature: '0/0' }), JSON.stringify({ ...draft, melody: [{ midi: 128, beats: 1 }] })]) {
     assert.deepEqual(parseComposerDraft(invalid), emptyComposerDraft());
   }
 });
@@ -288,7 +288,7 @@ test('cloud melody data round-trips metadata, dotted rests and an optional victo
   assert.match(exportMelodyCode(draft),/export const MELODY_FINAL/);
 });
 test('malformed cloud notes are rejected instead of becoming an empty published melody', () => {
-  for (const raw of [null,{},[{midi:104,beats:1}],[{midi:60}],[{beats:1}],[{midi:60,beats:.7}],Array(257).fill({midi:60,beats:1})]) assert.throws(()=>restoreNotes(raw));
+  for (const raw of [null,{},[{midi:128,beats:1}],[{midi:60}],[{beats:1}],[{midi:60,beats:.7}],Array(1025).fill({midi:60,beats:1})]) assert.throws(()=>restoreNotes(raw));
 });
 test('published challenges use their own target, meter, key and tempo', () => {
   const snapshot={title:'Daily tune',source:'Artist',hint:'Hint',author:'Composer',bpm:96,key:'F',timeSignature:'3/4',melody:[{midi:70,beats:1.5},{midi:null,beats:.5},{midi:71,beats:1}],finalMelody:[]};
@@ -342,7 +342,7 @@ test('older code and cloud records inherit their challenge settings; invalid vic
   assert.deepEqual(victorySettings(parseMelodyCode(exportMelodyCode(legacy))), { bpm: 96, key: 'F' });
   const stored = { ...melodyPayload(legacy), final_bpm: null, final_key_signature: null };
   assert.deepEqual(victorySettings(recordDraft(stored)), { bpm: 96, key: 'F' });
-  for (const bad of [{ finalBpm: 19 }, { finalBpm: 401 }, { finalBpm: 120.5 }, { finalKey: 'H' }]) {
+  for (const bad of [{ finalBpm: 4 }, { finalBpm: 2401 }, { finalBpm: NaN }, { finalKey: 'H' }]) {
     const invalid = { ...legacy, ...bad };
     assert.deepEqual(parseComposerDraft(JSON.stringify(invalid)), emptyComposerDraft());
     assert.throws(() => parseMelodyCode(exportMelodyCode(invalid)));
@@ -366,7 +366,7 @@ test('victory chords and bass parts round-trip without allowing polyphonic chall
   assert.deepEqual(payload.final_notes,[{midi:60,beats:1.5,pitches:[60,64,67]}]);
   assert.deepEqual(payload.final_bass_notes,[{midi:36,beats:4}]);
   assert.throws(()=>restoreNotes([chord]));
-  for(const bad of [[{midi:null,pitches:[60,64],beats:1}],[{midi:60,pitches:[60,60],beats:1}],[{midi:60,pitches:[64,60],beats:1}],[{midi:60,pitches:[60,104],beats:1}]])assert.throws(()=>restoreVictoryNotes(bad));
+  for(const bad of [[{midi:null,pitches:[60,64],beats:1}],[{midi:60,pitches:[60,60],beats:1}],[{midi:60,pitches:[64,60],beats:1}],[{midi:60,pitches:[60,128],beats:1}]])assert.throws(()=>restoreVictoryNotes(bad));
   assert.match(exportMelodyCode(draft),/MELODY_FINAL_BASS/);
 });
 test('two victory parts begin together, preserve rests, and finish at the longest part', () => {
@@ -413,12 +413,12 @@ test('code edits reject executable expressions and invalid or ambiguous data', (
   for (const invalid of [
     code.replace('BPM = 120', 'BPM = alert(1)'), code + '\nglobalThis.compromised = true;', code + '\nconst BPM = 80;',
     code.replace('BPM = 120', 'BPM = 0'), code.replace("'C'", "'H'"), code.replace("'4/4'", "'0/0'"),
-    code.replace('midi: 60', 'midi: 30'), code.replace('beats: 1', 'beats: 1.1'), code.replace('midi: 60', 'midi: 60, pitches: [60, 64]'),
+    code.replace('midi: 60', 'midi: -1'), code.replace('beats: 1', 'beats: 1.1'), code.replace('midi: 60', 'midi: 60, pitches: [60, 64]'),
     code.replace('midi: 60', 'midi: 60, midi: 62'), code.replace('midi: 60', '__proto__: null, midi: 60'),
     code.replace(/export const MELODY[\s\S]*/, 'const MELODY = null;'), code.replace(/export const MELODY[\s\S]*/, 'const MELODY = [{ midi: 60, beats: 1 }]; const MELODY_FINAL = null;'),
-    code.replace('export const BPM = 120;', ''), code + "\nconst FINAL_CLEF = 'alto';",
+    code.replace('export const BPM = 120;', ''), code + "\nconst FINAL_CLEF = 'percussion';",
     code + '\nconst MELODY_FINAL = [{midi:60,pitches:[64,60],beats:1}];',
-    code.replace(/export const MELODY[\s\S]*/, `const MELODY = [${Array.from({length:257},()=>'{midi:60,beats:1}').join(',')}];`),
+    code.replace(/export const MELODY[\s\S]*/, `const MELODY = [${Array.from({length:1025},()=>'{midi:60,beats:1}').join(',')}];`),
   ]) assert.throws(() => parseMelodyCode(invalid), undefined, invalid);
   assert.equal(globalThis.compromised, undefined);
 });
@@ -434,23 +434,23 @@ test('staff selection maps tied chords, authored rests and padding to their orig
   assert.deepEqual(soundingPitches(abcjs.parseOnly(score.abc)[0]), [60,60,64,67,36]);
 });
 
-test('G1–G7 boundaries survive keyboard, code, draft, cloud and game-progress restoration', async () => {
+test('full MIDI boundaries survive keyboard, code, draft, cloud and game-progress restoration', async () => {
   const { keyboardKeys, PIANO_MIN_MIDI, PIANO_MAX_MIDI } = await import(musicModuleUrl);
-  assert.equal(PIANO_MIN_MIDI, 31);
-  assert.equal(PIANO_MAX_MIDI, 103);
+  assert.equal(PIANO_MIN_MIDI, 0);
+  assert.equal(PIANO_MAX_MIDI, 127);
   const pitches = [...keyboardKeys().whiteKeys, ...keyboardKeys().blackKeys].map(note => note.midi).sort((a,b)=>a-b);
-  assert.deepEqual(pitches, Array.from({length:73}, (_,index)=>31+index));
-  assert.equal(noteName(31), 'G1');
-  assert.equal(noteName(103), 'G7');
-  const draft = { ...emptyComposerDraft(), melody: [makeStep(31,'quarter',false),makeStep(103,'quarter',false)], finalMelody: [makeVictoryStep([31,103],'half',false)], finalBass: [makeStep(31,'whole',false)] };
+  assert.deepEqual(pitches, Array.from({length:128}, (_,index)=>index));
+  assert.equal(noteName(0), 'C-1');
+  assert.equal(noteName(127), 'G9');
+  const draft = { ...emptyComposerDraft(), melody: [makeStep(0,'quarter',false),makeStep(127,'quarter',false)], finalMelody: [makeVictoryStep([0,127],'half',false)], finalBass: [makeStep(0,'whole',false)] };
   assert.deepEqual(parseComposerDraft(JSON.stringify(draft)),draft);
   assert.deepEqual(parseMelodyCode(exportMelodyCode(draft)).melody,draft.melody);
   const payload = melodyPayload(draft);
   assert.deepEqual(restoreNotes(payload.notes),draft.melody);
   assert.deepEqual(restoreVictoryNotes(payload.final_notes),draft.finalMelody);
-  assert.deepEqual(parseProgress(JSON.stringify({guess:[31,103],attempts:[]}),[60,64]).guess,[31,103]);
-  assert.deepEqual(parseProgress(JSON.stringify({guess:[],attempts:[[31,103]]}),[31,103]).attempts[0].feedback,['correct','correct']);
-  for (const invalid of [30,104]) {
+  assert.deepEqual(parseProgress(JSON.stringify({guess:[0,127],attempts:[]}),[60,64]).guess,[0,127]);
+  assert.deepEqual(parseProgress(JSON.stringify({guess:[],attempts:[[0,127]]}),[0,127]).attempts[0].feedback,['correct','correct']);
+  for (const invalid of [-1,128]) {
     assert.throws(()=>restoreNotes([{midi:invalid,beats:1}]));
     assert.throws(()=>restoreVictoryNotes([{midi:invalid,beats:1}]));
     assert.deepEqual(parseProgress(JSON.stringify({guess:[invalid],attempts:[]}),[60]).guess,[]);
@@ -471,7 +471,7 @@ test('game keyboards use the smallest complete C-to-C octave range containing th
     [[100, 103], { minMidi: 96, maxMidi: 108 }],
     [[66, 70], { minMidi: 60, maxMidi: 72 }],
     [[71, 83], { minMidi: 60, maxMidi: 84 }],
-    [[], { minMidi: 24, maxMidi: 108 }],
+    [[], { minMidi: 0, maxMidi: 127 }],
   ]) {
     const range = challengePianoRange(target);
     assert.deepEqual(range, expected);
@@ -479,14 +479,14 @@ test('game keyboards use the smallest complete C-to-C octave range containing th
     const pitches = [...keys.whiteKeys, ...keys.blackKeys].map(key => key.midi).sort((a,b) => a-b);
     assert.deepEqual(pitches, Array.from({ length: range.maxMidi - range.minMidi + 1 }, (_,index) => range.minMidi + index));
   }
-  for (let midi = 31; midi <= 103; midi++) {
+  for (let midi = 0; midi <= 127; midi++) {
     const { minMidi, maxMidi } = challengePianoRange([midi]);
     assert.ok(minMidi <= midi && maxMidi >= midi, 'the target is included, even when it is a boundary C');
-    assert.equal(maxMidi - minMidi, 12, 'a single pitch uses exactly one complete octave');
+    assert.equal(maxMidi - minMidi, midi >= 120 ? 7 : 12, 'only the last MIDI octave is partial');
     assert.equal(minMidi % 12, 0, 'the first key is C');
-    assert.equal(maxMidi % 12, 0, 'the last key is C');
+    assert.ok(maxMidi % 12 === 0 || maxMidi === 127, 'end at C or the MIDI ceiling');
   }
-  assert.equal(keyboardKeys().whiteKeys.length + keyboardKeys().blackKeys.length, 73, 'Studio retains the full piano');
+  assert.equal(keyboardKeys().whiteKeys.length + keyboardKeys().blackKeys.length, 128, 'Studio retains the full MIDI keyboard');
 });
 
 test('victory playback fits both parts and every chord pitch, rounding only black-key edges outward', () => {

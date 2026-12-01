@@ -92,6 +92,42 @@ const code=codeEditor;
 const note=(page,midi)=>page.staff().events.find(event=>event.midi===midi);
 const pianoKey=(page,midi)=>{page.nodes().find(n=>n.props?.audio&&typeof n.props.onNote==='function').props.onNote(midi);page.render();};
 const choose=(page,id)=>{page.button('Edit notes').onClick();page.render();page.staff().onSelect(id);page.render();};
+test('Swing lives in Tempo and applies with BPM and beat as one undoable change', t => {
+ const page=mount(t),before=page.staff().score;
+ assert.equal(page.nodes().some(node=>node.props?.['aria-label']==='Swing eighths'),false);
+ openProperty(page,'tempo');assert.equal(field(page,'Swing eighths').checked,false);
+ field(page,'Swing eighths').onChange({target:{checked:true}});page.render();
+ field(page,'BPM').onChange({target:{value:'60'}});page.render();
+ field(page,'Tempo beat unit').onChange({target:{value:'half'}});page.render();
+ assert.equal(page.staff().score,before,'tempo controls remain drafts until Apply');
+ submitProperty(page);
+ assert.equal(page.staff().score.swing,true);assert.equal(page.staff().score.bpm,60);
+ assert.deepEqual(page.staff().score.tempoBeat,{duration:'half',dotted:false});
+ assert.equal(page.staff().score.staffs,before.staffs);assert.match(code(page).value,/SWING = true/);
+ page.button('Undo').onClick();page.render();assert.equal(page.staff().score,before);
+ assert.equal(page.button('Undo').disabled,true,'one Undo restores all tempo settings');
+});
+test('Tempo restores saved Swing and Cancel or Escape discards only the draft', t => {
+ const page=mount(t);openProperty(page,'tempo');
+ field(page,'Swing eighths').onChange({target:{checked:true}});page.render();
+ page.button('Cancel').onClick();page.render();assert.equal(page.staff().score.swing,undefined);
+ openProperty(page,'tempo');assert.equal(field(page,'Swing eighths').checked,false);
+ field(page,'Swing eighths').onChange({target:{checked:true}});page.render();submitProperty(page);
+ const before=page.staff().score;openProperty(page,'tempo');assert.equal(field(page,'Swing eighths').checked,true);
+ field(page,'Swing eighths').onChange({target:{checked:false}});page.render();
+ page.nodes().find(node=>node.type==='dialog').props.onCancel({preventDefault(){}});page.render();
+ assert.equal(page.staff().score,before);openProperty(page,'tempo');assert.equal(field(page,'Swing eighths').checked,true);
+ field(page,'Swing eighths').onChange({target:{checked:false}});page.render();submitProperty(page);
+ assert.equal(page.staff().score.swing,undefined);page.button('Undo').onClick();page.render();assert.equal(page.staff().score,before);
+});
+test('unapplied source prevents opening Tempo or changing Swing', t => {
+ const page=mount(t),before=page.staff().score;
+ code(page).onChange('// unapplied\n'+code(page).value);page.render();openProperty(page,'tempo');
+ assert.equal(page.nodes().some(node=>node.type==='dialog'),false);assert.equal(page.staff().score,before);
+ code(page).onReset();page.render();openProperty(page,'tempo');
+ field(page,'Swing eighths').onChange({target:{checked:true}});page.render();submitProperty(page);
+ assert.equal(page.staff().score.swing,true);
+});
 test('initial page always shows editable four-rest code with Play, Reset and Undo disabled',t=>{
  const page=mount(t);assert.equal(page.staff().events.length,4);assert.equal(page.button('Quarter')['aria-pressed'],true);assert.equal(page.button('Play').disabled,true);assert.equal(page.button('Reset score').disabled,true);assert.equal(page.button('Undo').disabled,true);
  assert.equal((code(page).value.match(/"midi":null/g)??[]).length,4);
@@ -367,7 +403,7 @@ test('toolbar exposes five glyph durations, three accidentals and direct express
  assert.ok(page.nodes().some(n=>text(n).includes('Toggle dotted notes or rests')));
  for(const name of ['Notes','Rests']) {page.button(name).onClick();page.render();const values=flatten(page.nodes().find(n=>n.props?.['aria-label']==='Note value')).filter(n=>n.type==='button');assert.equal(values.length,5);for(const value of values){assert.equal(text(value),'');assert.ok(value.props['aria-label']);assert.ok(value.props['data-tooltip']);}}
  assert.equal(page.nodes().some(n=>['View settings','Entry settings'].includes(n.props?.['aria-label'])),false);
- const command=page.nodes().find(n=>n.props?.className==='studio-command-row');assert.equal(flatten(command).filter(n=>n.type==='button').length,5);
+ const command=page.nodes().find(n=>n.props?.className==='studio-command-row');assert.equal(flatten(command).filter(n=>n.type==='button').length,5);assert.equal(page.nodes().some(node=>node.props?.['aria-label']==='Swing eighths'),false);
 });
 
 test('dedicated Staff action and scoped settings add four staffs, change clef, remove and undo',t=>{

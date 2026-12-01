@@ -67,8 +67,8 @@ test('parser rejects malformed, executable, duplicate and unsupported input with
    documentFor([]),documentFor([{midi:60,beats:1}]),documentFor([{midi:60,beats:1},{midi:62,beats:4},{midi:null,beats:1},{midi:null,beats:1}]),
    ...[null,[],[60],[60,60],[64,60],[60,128],[60,61,62,63,64,65,66,67,68]].map(pitches=>documentFor([{midi:60,pitches,beats:4}])),
    documentFor([{midi:null,pitches:[60,64],beats:4}]),documentFor([{midi:64,pitches:[60,64],beats:4}]),
-   documentFor([{midi:60,beats:4,length:1}]),documentFor(Array.from({length:65},()=>({midi:60,beats:4}))),
-   documentFor(Array.from({length:17},()=>({midi:null,beats:4}))), // 68 normalized quarter rests
+   documentFor([{midi:60,beats:4,length:1}]),documentFor(Array.from({length:m.MAX_EVENTS+1},()=>({midi:60,beats:4}))),
+   documentFor(Array.from({length:m.MAX_EVENTS/4+1},()=>({midi:null,beats:4}))), // normalization would exceed the event cap
    valid+' /* unterminated', valid.replace("'C'","'\\u0043'"),
    ' '.repeat(250001),valid.replace('const BPM','let BPM'),valid.replace('const BPM=120;',''),
    'type ScoreStep = { anything: number };'+valid,
@@ -78,7 +78,7 @@ test('parser rejects malformed, executable, duplicate and unsupported input with
  assert.equal(globalThis.__sheetCodeExecuted,0);delete globalThis.__sheetCodeExecuted;
 });
 test('parser enforces normalized event cap, accepts boundary pitches and reports offending physical line',()=>{
- const max=Array.from({length:64},()=>({midi:null,beats:1}));assert.equal(parseSheetCode(documentFor(max)).steps.length,64);
+ const max=Array.from({length:m.MAX_EVENTS},()=>({midi:null,beats:1}));assert.equal(parseSheetCode(documentFor(max)).steps.length,m.MAX_EVENTS);
  assert.deepEqual(parseSheetCode(documentFor([{midi:60,pitches:[60,61,62,63,64,65,66,84],beats:4}])).steps[0].pitches,[60,61,62,63,64,65,66,84]);
  assert.throws(()=>parseSheetCode('\n\n'+documentFor([{midi:128,beats:4}])),/line 3/);
 });

@@ -2,7 +2,7 @@ import type { DurationId } from '../creator/melodyComposer';
 
 type Props = { duration: DurationId; rest?: boolean; dotted?: boolean; triplet?: boolean; staccato?: boolean };
 
-function RhythmGlyph({ duration, rest = false, dotted = false, triplet = false, staccato = false }: Props) {
+export function RhythmGlyph({ duration, rest = false, dotted = false, triplet = false, staccato = false }: Props) {
   return <>
     {rest ? <g data-symbol="rest" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       {duration === 'whole' && <><path d="M-8 -7.75H8" /><rect x="-6" y="-7.75" width="12" height="4" stroke="none" /></>}

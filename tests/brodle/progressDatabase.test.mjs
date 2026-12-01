@@ -33,6 +33,7 @@ test('Brodle progress is private to its account, resumes after login, and merges
     await db.exec('reset role');
     await db.exec(await readFile(new URL('../../database/migrations/202611020015_brodle_note_hints.sql',import.meta.url),'utf8'));
     await db.exec(await readFile(new URL('../../database/migrations/202611130017_brodle_hint_mode_lock.sql',import.meta.url),'utf8'));
+    await db.exec(await readFile(new URL('../../database/migrations/202611270022_brodle_full_midi_range.sql',import.meta.url),'utf8'));
     await role(alice);
     assert.deepEqual(await load(alice, 'legacy'), legacy, 'the upgrade preserves existing rounds');
     assert.deepEqual(await save(alice, legacy, 'legacy'), progress([[59,64]], [60], ['legacy']), 'old clients can still save');
@@ -90,14 +91,22 @@ test('Brodle progress is private to its account, resumes after login, and merges
     assert.deepEqual(await load(bob),bobs,'another user’s progress remains untouched');
     assert.equal(await load(bob,'hard:day-a'),null,'Hard progress stays private to its account');
     for (const invalid of [
-      {...progress(),guess:[30]}, {...progress(),guess:[104]}, {...progress(),guess:[60,64,67]},
+      {...progress(),guess:[-1]}, {...progress(),guess:[128]}, {...progress(),guess:[60,64,67]},
       {...progress(),guess:[60.5]}, {...progress(),selectedAttempt:1}, {...progress(),selectedAttempt:null},
       progress([[60]],[],['short']), progress([[60,64]],[],[]), progress([[59,64],[58,64]],[],['same','same']),
       {...progress(),attempts:null}, {...progress(),guess:null}, progress([[59,64]],[],['bad id']),
     ]) await assert.rejects(save(bob,invalid),{code:'23514'});
-    for (const invalidTarget of [[],[30],[104],Array(257).fill(60)]) await assert.rejects(save(bob,progress(),'invalid',invalidTarget),{code:'23514'});
-    const boundaries=progress([[31,103]],[],['limits']);
-    assert.deepEqual(await save(bob,boundaries,'boundaries',[31,103]),boundaries);
+    for (const invalidTarget of [[],[-1],[128],Array(1025).fill(60)]) await assert.rejects(save(bob,progress(),'invalid',invalidTarget),{code:'23514'});
+    const boundaries=progress([[0,127]],[],['limits']);
+    assert.deepEqual(await save(bob,boundaries,'boundaries',[0,127]),boundaries);
+    let seed = 12345;
+    const longTarget = Array.from({ length: 1024 }, () => {
+      seed = seed * 48271 % 2147483647;
+      return seed % 128;
+    });
+    const longWin = progress([longTarget], [], ['long-win']);
+    assert.deepEqual(await save(bob, longWin, 'long-full-range', longTarget), longWin);
+    assert.deepEqual(await load(bob, 'long-full-range', longTarget), longWin);
     const tune=[60,64,67,65,62];
     const hinted={...progress([[60,63,66,64,61]],[60],['hinted-first']),hintsUsed:1,attemptHints:[1]};
     assert.deepEqual(await save(bob,hinted,'hints',tune),hinted);

@@ -127,10 +127,10 @@ test('each note accumulates independent pitch limits and locks correct pitches',
   round = copyLastAttempt(round, tune);
   assert.deepEqual(round.guess, [68, 62, 60, 71]);
   assert.deepEqual(noteConstraints(round, tune), [
-    { minMidi: 31, maxMidi: 67, lockedMidi: null },
-    { minMidi: 63, maxMidi: 103, lockedMidi: null },
+    { minMidi: 0, maxMidi: 67, lockedMidi: null },
+    { minMidi: 63, maxMidi: 127, lockedMidi: null },
     { minMidi: 60, maxMidi: 60, lockedMidi: 60 },
-    { minMidi: 72, maxMidi: 103, lockedMidi: null },
+    { minMidi: 72, maxMidi: 127, lockedMidi: null },
   ]);
   assert.equal(canSubmitGuess(round, tune), false, 'an unchanged guess cannot consume another attempt');
   assert.equal(replaceGuessNote(round, 0, 68, tune), round, 'the too-high pitch itself is excluded');

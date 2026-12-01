@@ -168,6 +168,12 @@ test('extreme transposed victory pitches play exactly without folding into anoth
   assert.deepEqual(contexts[0].oscillators.map((voice) => voice.frequency.value), [-17, 139].map((midi) => 440 * 2 ** ((midi - 69) / 12)));
 });
 
+test('Studio timelines play MIDI 0 and 127 at their exact frequencies', async (t) => {
+  const { audio, contexts } = mountAudio(t);
+  await audio.playTimeline({ totalDuration: 1, events: [0, 127].map(midi => ({ midi, time: 0, duration: 1 })) }, 'full-range');
+  assert.deepEqual(contexts[0].oscillators.map(voice => voice.frequency.value), [0, 127].map(midi => 440 * 2 ** ((midi - 69) / 12)));
+});
+
 test('returning to Brodle resumes a browser-interrupted melody without restarting it', async (t) => {
   const { audio, contexts, document, playing } = mountAudio(t);
   await audio.playMelody(melody, 'background', 120);
@@ -212,6 +218,15 @@ test('triplet playback schedules chords together, keeps rests and highlights, th
   assert.deepEqual(context.oscillators.slice(-2).map(voice => voice.starts[0]), [1.07, 1.07 + 4/9]);
   audio.stopAudio();
   assert.equal(playing.value, null);
+});
+test('Swing pairs retain their 2:1 scheduling through melody and guess playback', async t => {
+  const { audio, contexts } = mountAudio(t);
+  const notes = [{ midi:60,beats:.5,swing:'long' },{ midi:62,beats:.5,swing:'short' }];
+  await audio.playMelody(notes,'swing',120);
+  assert.deepEqual(contexts[0].oscillators.map(voice=>voice.starts[0]),[.03,.03+1/3]);
+  await audio.playNotes([72,74],'swing-guess',notes);
+  const voices=contexts[0].oscillators.slice(-2);
+  assert.deepEqual(voices.map(voice=>voice.starts[0]),[.03,.03+2/9]); // hook default guess tempo is 180 BPM
 });
 
 test('opt-in exact timelines sustain ties fully, stagger voices and clean up sustained notes',async t=>{

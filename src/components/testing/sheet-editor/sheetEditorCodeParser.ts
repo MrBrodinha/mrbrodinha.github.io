@@ -22,6 +22,7 @@ import {
   TICKS_PER_BEAT,
   measureTicks, validMeter, validTempoBeat, DEFAULT_TEMPO_BEAT,
   NOTE_TICKS,
+  MAX_EVENTS,
 } from './sheetEditorModel';
 import type { ImportedStep, ScoreEvent } from './sheetEditorModel';
 import { initialScore, importScore, validStaffId } from './scoreModel';
@@ -71,7 +72,7 @@ class Reader {
     if (depth > 8) this.fail('The data is nested too deeply');
     if (this.take('[')) {
       const result: unknown[] = [];
-      const limit = kind === 'staffs' ? 4 : kind === 'events' ? 64 : 8;
+      const limit = kind === 'staffs' ? 4 : kind === 'events' ? MAX_EVENTS : 8;
       while (!this.take(']')) {
         if (result.length >= limit)
           this.fail(
@@ -221,7 +222,7 @@ export function parseSheetCode(text: string): ParsedScore {
     const declaration = text
       .slice(r.position)
       .match(
-        /^(?:export\s+)?const\s+(BPM|KEY|TIME_SIGNATURE|TEMPO_BEAT|MELODY|STAVES)\b\s*(?::\s*(ScoreStep|ScoreStaff)\s*\[\s*\]\s*)?=/,
+        /^(?:export\s+)?const\s+(BPM|KEY|TIME_SIGNATURE|TEMPO_BEAT|SWING|MELODY|STAVES)\b\s*(?::\s*(ScoreStep|ScoreStaff)\s*\[\s*\]\s*)?=/,
       );
     if (!declaration) return r.fail('Expected a supported score constant');
     const name = declaration[1],
@@ -250,6 +251,7 @@ export function parseSheetCode(text: string): ParsedScore {
   if (!validMeter(meter)) return r.fail('Use a supported TIME_SIGNATURE (numerator 1–32)', 0);
   const tempoBeat = Object.prototype.hasOwnProperty.call(constants, 'TEMPO_BEAT') ? constants.TEMPO_BEAT : DEFAULT_TEMPO_BEAT;
   if (!validTempoBeat(tempoBeat) || Object.keys(tempoBeat).some(key => !['duration','dotted'].includes(key))) return r.fail('Use a supported TEMPO_BEAT duration and boolean dotted flag', 0);
+  if (constants.SWING !== undefined && typeof constants.SWING !== 'boolean') return r.fail('SWING must be true or false', 0);
   const bar = measureTicks(meter);
   const legacy = Object.prototype.hasOwnProperty.call(constants, 'MELODY');
   if (legacy && Object.prototype.hasOwnProperty.call(constants, 'STAVES'))
@@ -270,8 +272,8 @@ export function parseSheetCode(text: string): ParsedScore {
       return r.fail('Use unique safe staff IDs (1–80 characters)', at);
     if (!isClef(staff.clef))
       r.fail('Choose treble, bass, alto or tenor clef', at);
-    if (!Array.isArray(staff.steps) || !staff.steps.length || staff.steps.length > 64)
-      return r.fail('Each staff needs 1–64 events and complete measures', at);
+    if (!Array.isArray(staff.steps) || !staff.steps.length || staff.steps.length > MAX_EVENTS)
+      return r.fail(`Each staff needs 1–${MAX_EVENTS} events and complete measures`, at);
     const steps: ImportedStep[] = [],
       ranges: CodeRange[] = [];
     for (const value of staff.steps) {
@@ -361,7 +363,7 @@ export function parseSheetCode(text: string): ParsedScore {
     const normalized = importedScore([], steps, 'check', bar);
     if (!normalized)
       return r.fail(
-        `Staff ${staff.id}: rhythm, complete tuplets, ties and arpeggios must fit equal complete measures and the 64-event cap`,
+        `Staff ${staff.id}: rhythm, complete tuplets, ties and arpeggios must fit equal complete measures and the ${MAX_EVENTS}-event cap`,
         at,
       );
     const tick = totalTicks(normalized);
@@ -369,7 +371,7 @@ export function parseSheetCode(text: string): ParsedScore {
     staffs.push({ id: staff.id, clef: staff.clef as Clef, steps });
     staffRanges[staff.id] = ranges;
   }
-  const result = { bpm: constants.BPM as number, key: constants.KEY as MusicalKey, meter, tempoBeat, staffs };
+  const result = { bpm: constants.BPM as number, key: constants.KEY as MusicalKey, meter, tempoBeat, ...(constants.SWING ? { swing: true } : {}), staffs };
   if (!importScore(initialScore(), result, 'check'))
     r.fail('All staffs must have equal complete measure lengths', 0);
   return { ...result, steps: staffs[0].steps, ranges: staffRanges[staffs[0].id], staffRanges };
@@ -387,7 +389,7 @@ export function linkedDraftRange(
   let tick = 0;
   const normalized = importScore(
     initialScore(),
-    { bpm: parsed.bpm, key: parsed.key, meter: parsed.meter, tempoBeat: parsed.tempoBeat, staffs: [staff] },
+    { bpm: parsed.bpm, key: parsed.key, meter: parsed.meter, tempoBeat: parsed.tempoBeat, swing: parsed.swing, staffs: [staff] },
     'link',
   )?.staffs[0].events;
   for (const [index, step] of staff.steps.entries()) {

@@ -31,6 +31,7 @@ import {
 import type { Action, Clef } from './scoreModel';
 import {
   NOTE_TICKS,
+  MAX_EVENTS,
   TUPLET_RATIOS,
   TUPLET_NAMES,
   eventTones,
@@ -73,7 +74,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
   const propertyDialog = useRef<HTMLDialogElement>(null), addStaffDialog = useRef<HTMLDialogElement>(null), propertyAnchor = useRef<HTMLElement | null>(null);
   const toolsPopup = useRef<HTMLDivElement>(null);
   const [propertyError, setPropertyError] = useState('');
-  const [propertyDraft, setPropertyDraft] = useState({ clef: 'treble', key: 'C', numerator: '4', denominator: '4', bpm: '120', duration: 'quarter', dotted: false });
+  const [propertyDraft, setPropertyDraft] = useState({ clef: 'treble', key: 'C', numerator: '4', denominator: '4', bpm: '120', duration: 'quarter', dotted: false, swing: false });
   const propertyDraftNow = useRef(propertyDraft);
   propertyDraftNow.current = propertyDraft;
   const [newClef, setNewClef] = useState<Clef>('bass');
@@ -342,7 +343,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     audio.stopAudio(); invalidate(); setPanel(null); setPropertyError('');
     propertyAnchor.current = anchor ?? (document.activeElement as HTMLElement | null);
     const beat = score.tempoBeat ?? DEFAULT_TEMPO_BEAT;
-    setPropertyDraft({ clef: part.clef, key: score.key, numerator: String(score.meter.numerator), denominator: String(score.meter.denominator), bpm: String(score.bpm), duration: beat.duration, dotted: beat.dotted });
+    setPropertyDraft({ clef: part.clef, key: score.key, numerator: String(score.meter.numerator), denominator: String(score.meter.denominator), bpm: String(score.bpm), duration: beat.duration, dotted: beat.dotted, swing: Boolean(score.swing) });
     setProperty({ kind, staffId, revision: state.revision, context: state.context });
     lockedNow.current = true;
   }
@@ -360,7 +361,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     if (property.kind === 'tempo' && (!propertyDraft.bpm.trim() || !Number.isInteger(Number(propertyDraft.bpm)) || Number(propertyDraft.bpm) < 20 || Number(propertyDraft.bpm) > 400 || !validTempoBeat(beat))) { setPropertyError('Use a supported beat and an integer BPM from 20 to 400.'); return; }
     const action: Action = remove ? { type: 'remove-staff', staffId: property.staffId }
       : property.kind === 'key' ? { type: 'key', value: propertyDraft.key as MusicalKey }
-      : property.kind === 'tempo' ? { type: 'tempo', bpm: Number(propertyDraft.bpm), beat }
+      : property.kind === 'tempo' ? { type: 'tempo', bpm: Number(propertyDraft.bpm), beat, swing: propertyDraft.swing }
       : property.kind === 'meter' ? { type: 'meter', value: meter }
       : { type: 'clef', staffId: property.staffId, value: propertyDraft.clef as Clef };
     const command = { ...action, revision: property.revision, context: property.context }, previous = now.current, next = scoreReducer(previous, command);
@@ -483,7 +484,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           {property.kind === 'key' && <label>Key signature<select aria-label="Key signature" value={propertyDraft.key} onChange={event => setPropertyDraft({ ...propertyDraft, key: event.target.value })}>{[false, true].map(minor => <optgroup key={String(minor)} label={minor ? 'Minor' : 'Major'}>{MUSICAL_KEYS.filter(key => key.endsWith('m') === minor).map(key => <option key={key} value={key}>{keyName(key)}</option>)}</optgroup>)}</select></label>}
           {property.kind === 'meter' && <div className="studio-property-preview studio-meter-preview" aria-hidden="true">{propertyDraft.numerator || '—'} / {propertyDraft.denominator}</div>}
           {property.kind === 'meter' && <div className="studio-meter-fields"><label>Numerator<input aria-label="Numerator" type="number" min="1" max="32" step="1" value={propertyDraft.numerator} onChange={event => setPropertyDraft({ ...propertyDraft, numerator: event.target.value })} /></label><span>/</span><label>Denominator<select aria-label="Denominator" value={propertyDraft.denominator} onChange={event => setPropertyDraft({ ...propertyDraft, denominator: event.target.value })}>{[1,2,4,8,16,32].map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>}
-          {property.kind === 'tempo' && <><div className="studio-property-preview studio-tempo-preview" aria-label="Tempo preview"><RhythmSymbol duration={propertyDraft.duration as TempoBeat['duration']} dotted={propertyDraft.dotted} /><span>= {Number.isInteger(Number(propertyDraft.bpm)) && Number(propertyDraft.bpm) >= 20 && Number(propertyDraft.bpm) <= 400 ? propertyDraft.bpm : '—'}</span></div><fieldset className="studio-tempo-beat-choices" aria-label="Tempo beat unit"><legend>Beat unit</legend>{NOTE_VALUES.map(value => <button key={value} type="button" data-tempo-beat={value} aria-label={`${labels[value]} beat`} aria-pressed={propertyDraft.duration === value} onClick={() => setPropertyDraft({ ...propertyDraft, duration: value })}><RhythmSymbol duration={value} dotted={propertyDraft.dotted} /></button>)}</fieldset><label className="studio-check"><input type="checkbox" aria-label="Dotted tempo beat" checked={propertyDraft.dotted} onChange={event => setPropertyDraft({ ...propertyDraft, dotted: event.target.checked })} />Dotted beat</label><label>BPM<input aria-label="BPM" id="score-bpm" type="number" min="20" max="400" step="1" value={propertyDraft.bpm} onChange={event => { setPropertyDraft({ ...propertyDraft, bpm: event.target.value }); setPropertyError(''); }} /></label></>}
+          {property.kind === 'tempo' && <><div className="studio-property-preview studio-tempo-preview" aria-label="Tempo preview"><RhythmSymbol duration={propertyDraft.duration as TempoBeat['duration']} dotted={propertyDraft.dotted} /><span>= {Number.isInteger(Number(propertyDraft.bpm)) && Number(propertyDraft.bpm) >= 20 && Number(propertyDraft.bpm) <= 400 ? propertyDraft.bpm : '—'}</span></div><fieldset className="studio-tempo-beat-choices" aria-label="Tempo beat unit"><legend>Beat unit</legend>{NOTE_VALUES.map(value => <button key={value} type="button" data-tempo-beat={value} aria-label={`${labels[value]} beat`} aria-pressed={propertyDraft.duration === value} onClick={() => setPropertyDraft({ ...propertyDraft, duration: value })}><RhythmSymbol duration={value} dotted={propertyDraft.dotted} /></button>)}</fieldset><label className="studio-check"><input type="checkbox" aria-label="Dotted tempo beat" checked={propertyDraft.dotted} onChange={event => setPropertyDraft({ ...propertyDraft, dotted: event.target.checked })} />Dotted beat</label><label>BPM<input aria-label="BPM" id="score-bpm" type="number" min="20" max="400" step="1" value={propertyDraft.bpm} onChange={event => { setPropertyDraft({ ...propertyDraft, bpm: event.target.value }); setPropertyError(''); }} /></label><label className="studio-check"><input type="checkbox" aria-label="Swing eighths" aria-describedby="tempo-swing-help" checked={propertyDraft.swing} onChange={event => setPropertyDraft({ ...propertyDraft, swing: event.target.checked })} />Swing eighths</label><p id="tempo-swing-help">Play paired eighth notes long–short (2:1).</p></>}
           {propertyError && <p role="alert">{propertyError}</p>}
           <div className="studio-dialog-actions"><button type="submit">Apply</button><button type="button" onClick={closeProperty}>Cancel</button>{property.kind === 'clef' && <button type="button" className="studio-danger" disabled={score.staffs.length === 1} onClick={() => applyProperty(true)}>Remove staff</button>}</div>
         </form>
@@ -812,7 +813,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
             </p>
           </div>
           <p className="sheet-editor-limit">
-            Pointer entry: Treble F3–F6, Bass F1–F6, Alto G2–F6, Tenor E2–F6. Code/arrows: MIDI 0–127. Four staffs, 64 events
+            Pointer entry: Treble F3–F6, Bass F1–F6, Alto G2–F6, Tenor E2–F6. Code/arrows: MIDI 0–127. Four staffs, {MAX_EVENTS} events
             per staff including rests, eight tones per chord. The score wraps into rows with normal
             page scrolling. {onSessionChange ? 'Both melodies are backed up by Studio; reloading starts a fresh Undo history.' : 'Leaving/reloading resets this transient sketch.'}
           </p>

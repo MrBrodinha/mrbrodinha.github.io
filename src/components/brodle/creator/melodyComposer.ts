@@ -1,7 +1,7 @@
-import { abcLength, MUSICAL_KEYS, TIME_SIGNATURES } from '../lib/musicGame';
-import { restoreVictoryNotes } from '../lib/victoryMusic';
-import type { VictoryStep, Clef } from '../lib/victoryMusic';
-import type { MelodyStep, MusicalKey, TimeSignature, TripletPosition } from '../lib/musicGame';
+import { abcLength, MUSICAL_KEYS, validTimeSignature, validBpm, validTempoBeat } from '../lib/musicGame';
+import { restoreVictoryNotes, restoreExtraParts, isClef } from '../lib/victoryMusic';
+import type { VictoryStep, Clef, VictoryPart } from '../lib/victoryMusic';
+import type { MelodyStep, MusicalKey, TimeSignature, TripletPosition, TempoBeat } from '../lib/musicGame';
 
 export const DURATIONS = [
   { id: 'thirty-second', label: 'Demisemiquaver', beats: .125, fraction: '1/32' },
@@ -12,7 +12,7 @@ export const DURATIONS = [
   { id: 'whole', label: 'Whole', beats: 4, fraction: '1' },
 ] as const;
 export type DurationId = typeof DURATIONS[number]['id'];
-export type ComposerDraft = { title?: string; source?: string; hint?: string; finalMelody?: VictoryStep[]; finalBass?: VictoryStep[]; finalClef?: Clef; finalBassClef?: Clef; finalBpm?: number; finalKey?: MusicalKey; melody: MelodyStep[]; bpm: number; key: MusicalKey; timeSignature: TimeSignature };
+export type ComposerDraft = { tempoBeat?: TempoBeat; finalTempoBeat?: TempoBeat; finalTimeSignature?: TimeSignature; finalExtraParts?: VictoryPart[]; title?: string; source?: string; hint?: string; finalMelody?: VictoryStep[]; finalBass?: VictoryStep[]; finalClef?: Clef; finalBassClef?: Clef; finalBpm?: number; finalKey?: MusicalKey; melody: MelodyStep[]; bpm: number; key: MusicalKey; timeSignature: TimeSignature };
 export const COMPOSER_STORAGE_KEY = 'brodle:composer:v1';
 
 export function makeStep(midi: number | null, duration: DurationId, dotted: boolean, triplet?: TripletPosition): MelodyStep {
@@ -60,14 +60,14 @@ export function victorySettings(draft: Pick<ComposerDraft, 'bpm' | 'key' | 'fina
 export function parseComposerDraft(serialized: string | null): ComposerDraft {
   try {
     const value = JSON.parse(serialized ?? 'null');
-    if (!value || !Array.isArray(value.melody) || !Number.isInteger(value.bpm) || value.bpm < 20 || value.bpm > 400 || !MUSICAL_KEYS.includes(value.key)) return emptyComposerDraft();
+    if (!value || !Array.isArray(value.melody) || !validBpm(value.bpm) || !MUSICAL_KEYS.includes(value.key)) return emptyComposerDraft();
     const timeSignature = value.timeSignature ?? '4/4';
-    if (!TIME_SIGNATURES.includes(timeSignature)) return emptyComposerDraft();
+    if (!validTimeSignature(timeSignature)) return emptyComposerDraft();
     if (value.melody.some((step: VictoryStep) => step && 'pitches' in step)) return emptyComposerDraft();
     const melody = restoreVictoryNotes(value.melody, Math.max(256, value.melody.length));
     const extras: Partial<ComposerDraft> = {};
     if (value.finalBpm !== undefined) {
-      if (!Number.isInteger(value.finalBpm) || value.finalBpm < 20 || value.finalBpm > 400) return emptyComposerDraft();
+      if (!validBpm(value.finalBpm)) return emptyComposerDraft();
       extras.finalBpm = value.finalBpm;
     }
     if (value.finalKey !== undefined) {
@@ -85,10 +85,13 @@ export function parseComposerDraft(serialized: string | null): ComposerDraft {
     }
     for (const field of ['finalClef', 'finalBassClef'] as const) {
       if (value[field] !== undefined) {
-        if (value[field] !== 'treble' && value[field] !== 'bass') return emptyComposerDraft();
+        if (!isClef(value[field])) return emptyComposerDraft();
         extras[field] = value[field];
       }
     }
+    if (value.finalExtraParts !== undefined) extras.finalExtraParts = restoreExtraParts(value.finalExtraParts);
+    if (value.finalTimeSignature !== undefined) { if (!validTimeSignature(value.finalTimeSignature)) return emptyComposerDraft(); extras.finalTimeSignature = value.finalTimeSignature; }
+    for (const field of ['tempoBeat','finalTempoBeat'] as const) if (value[field] !== undefined) { if (!validTempoBeat(value[field])) return emptyComposerDraft(); extras[field] = value[field]; }
     return { melody, bpm: value.bpm, key: value.key, timeSignature, ...extras };
   } catch { return emptyComposerDraft(); }
 }
@@ -100,6 +103,10 @@ export function exportMelodyCode(draft: ComposerDraft): string {
     `export const KEY: MusicalKey = '${draft.key}';`, '',
     ...(draft.finalBpm !== undefined ? [`export const FINAL_BPM = ${draft.finalBpm};`] : []),
     ...(draft.finalKey !== undefined ? [`export const FINAL_KEY: MusicalKey = '${draft.finalKey}';`] : []),
+    ...(draft.finalTimeSignature ? [`export const FINAL_TIME_SIGNATURE = '${draft.finalTimeSignature}';`] : []),
+    ...(draft.tempoBeat ? [`export const TEMPO_BEAT = ${JSON.stringify(draft.tempoBeat)};`] : []),
+    ...(draft.finalTempoBeat ? [`export const FINAL_TEMPO_BEAT = ${JSON.stringify(draft.finalTempoBeat)};`] : []),
+    ...(draft.finalExtraParts?.length ? [`export const FINAL_EXTRA_PARTS = ${JSON.stringify(draft.finalExtraParts)};`] : []),
     'export const MELODY: MelodyStep[] = [',
     ...draft.melody.map(exportVictoryStep),
     '];',
@@ -110,7 +117,7 @@ export function exportMelodyCode(draft: ComposerDraft): string {
 }
 
 function exportVictoryStep(step: VictoryStep) {
-  return `  { midi: ${step.midi},${step.pitches ? ` pitches: [${step.pitches.join(', ')}],` : ''}${step.triplet ? ` triplet: ${step.triplet},` : ''}${step.staccato ? ' staccato: true,' : ''}${step.arpeggio ? ` arpeggio: '${step.arpeggio}',` : ''}${step.tieToNext ? ` tieToNext: [${step.tieToNext.join(', ')}],` : ''} length: '${step.length}', beats: ${step.beats}, rhythm: '${step.rhythm}' },`;
+  return `  { midi: ${step.midi},${step.pitches ? ` pitches: [${step.pitches.join(', ')}],` : ''}${step.triplet ? ` triplet: ${step.triplet},` : ''}${step.tuplet ? ` tuplet: ${JSON.stringify(step.tuplet)},` : ''}${step.swing ? ` swing: '${step.swing}',` : ''}${step.staccato ? ' staccato: true,' : ''}${step.arpeggio ? ` arpeggio: '${step.arpeggio}',` : ''}${step.tieToNext ? ` tieToNext: [${step.tieToNext.join(', ')}],` : ''} length: '${step.length}', beats: ${step.beats}, rhythm: '${step.rhythm}' },`;
 }
 export function makeVictoryStep(pitches: readonly number[], duration: DurationId, dotted: boolean, triplet?: TripletPosition): VictoryStep {
   const sorted = [...new Set(pitches)].sort((a,b) => a-b);
@@ -118,4 +125,9 @@ export function makeVictoryStep(pitches: readonly number[], duration: DurationId
   // Validate the chord in isolation; its triplet position belongs to its part.
   const note = restoreVictoryNotes([{ midi: base.midi, beats: base.beats, ...(sorted.length > 1 ? { pitches: sorted } : {}) }])[0];
   return { ...note, rhythm: base.rhythm.replace('note', sorted.length > 1 ? 'chord' : 'note'), ...(triplet ? { triplet } : {}) };
+}
+
+export function victoryParts(draft: Pick<ComposerDraft,'melody'|'finalMelody'|'finalBass'|'finalClef'|'finalBassClef'|'finalExtraParts'>): VictoryPart[] {
+  return [{notes:draft.finalMelody?.length?draft.finalMelody:[...draft.melody],clef:draft.finalClef??'treble'},
+    {notes:draft.finalBass??[],clef:draft.finalBassClef??'bass'},...(draft.finalExtraParts??[])];
 }

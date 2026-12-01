@@ -93,8 +93,8 @@
 .sheet-editor-page .sheet-editor-scroll[data-mode="edit"] .sheet-editor-canvas,
 .sheet-editor-page .sheet-editor-scroll[data-mode="place"] .sheet-editor-canvas .abcjs-note { cursor:default; }
 .sheet-editor-page .sheet-editor-preview { position:absolute; top:0; left:0; display:none; pointer-events:none; }
-.sheet-editor-page .sheet-editor-preview .sheet-editor-preview-note path { fill:var(--editor-preview); opacity:.7; }
-.sheet-editor-page .sheet-editor-ghost { fill:var(--editor-preview); stroke:var(--editor-preview); stroke-width:1.2; opacity:.85; }
+.sheet-editor-page .sheet-editor-preview > svg { display:block; overflow:visible; }
+.sheet-editor-page .sheet-editor-ghost { color:var(--editor-preview); opacity:.85; }
 .sheet-editor-page .sheet-editor-caret { stroke-dasharray:3 4; stroke-width:.7; opacity:.5; }
 .sheet-editor-page .sheet-editor-position-guides { position:absolute; inset:0; pointer-events:none; z-index:1; }
 .sheet-editor-page .sheet-editor-position-guides line { stroke:var(--editor-accent); stroke-width:.7; stroke-dasharray:2 5; opacity:.2; }

@@ -73,7 +73,7 @@ const hostUrl = dataUrl(`
   export const audio = { playing: null, pressedNotes: new Set(), soundStatus: 'ready', calls: [] };
   audio.stopAudio = () => { audio.playing = null; };
   audio.playNotes = async (notes, id) => { audio.calls.push({ notes, id }); audio.playing = id; };
-  audio.playArrangement = async (parts, id) => { audio.calls.push({ parts, id }); audio.playing = id; };
+  audio.playArrangement = async (parts, id, bpm) => { audio.calls.push({ parts, id, bpm }); audio.playing = id; };
   export const usePianoAudio = (...args) => { audio.options = args; return audio; };
   export const displayDate = value => value;
   export const lisbonDate = () => '2026-11-24';
@@ -224,4 +224,15 @@ test('expressive tied melody wins by entering only the two attacked pitches',t=>
  assert.deepEqual(host.state.progress.guess,[60,64]);assert.equal(button(nodes,'Submit').props.disabled,false);
  const sheet=nodes.find(node=>node.type===SheetStub);assert.deepEqual(sheet.props.feedbackIndices,[0,0,1]);
  button(nodes,'Submit').props.onClick();nodes=view();assert.equal(isFinished(host.state.progress),true);assert.equal(button(nodes,'Submit'),undefined);
+});
+test('winning a published four-staff melody plays every Victory part at its authored tempo',t=>{
+ globals(t,{requestAnimationFrame:()=>1});
+ const third=[{midi:48,beats:1,length:'1',rhythm:'Quarter'}],fourth=[{midi:127,beats:1,length:'1',rhythm:'Quarter'}];
+ const round={...challenge,finalBpm:2400,finalTimeSignature:'5/8',finalExtraParts:[{clef:'alto',notes:third},{clef:'tenor',notes:fourth}]};
+ host.reset({...emptyProgress(),guess:target});
+ host.begin();let nodes=flatten(Brodle({challenge:round,notice:'',navigation:{}}));
+ button(nodes,'Submit').props.onClick();
+ assert.deepEqual(host.audio.calls.find(call=>call.id==='final').parts,[melody,challenge.finalBass,third,fourth]);assert.equal(host.audio.calls.find(call=>call.id==='final').bpm,2400);
+ host.begin();nodes=flatten(Brodle({challenge:round,notice:'',navigation:{}}));
+ assert.equal(isFinished(host.state.progress),true);
 });

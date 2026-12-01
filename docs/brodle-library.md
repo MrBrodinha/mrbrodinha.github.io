@@ -19,11 +19,36 @@ Supabase project's SQL Editor:
 12. `database/migrations/202611130017_brodle_hint_mode_lock.sql`
 13. `database/migrations/202611250018_melody_studio_documents.sql`
 14. `database/migrations/202611250019_brodle_expressions.sql`
+15. `database/migrations/202611270020_restore_brodle_triplet_validator.sql`
+16. `database/migrations/202611270021_brodle_event_capacity.sql`
+17. `database/migrations/202611270022_brodle_full_midi_range.sql`
+18. `database/migrations/202611270023_brodle_swing.sql`
+19. `database/migrations/202611270024_brodle_studio_parity.sql`
 
-If Brodle is already set up through `0016`, run **`0017`, `0018` and `0019`** before
-deploying this frontend. If `0017` is already applied, run **`0018` and `0019`**.
-If `0018` is already applied, run only **`0019`**. It validates expressive note
-metadata and Game monophony without rewriting existing snapshots.
+Before deploying this frontend, apply every missing migration in the list through
+**`0024`**, in order. If already set up through `0022`, run `0023` and `0024`;
+if `0023` is applied, run only `0024`.
+Migration `0019` validates expressive note metadata and Game
+monophony without rewriting existing snapshots. Migration `0020` restores the
+triplet helper if it is missing, while retaining that expression validation.
+Migration `0021` raises Game and each Victory part to 1,024 events and expands
+private Studio documents to 2 MiB, with up to 250,000 source/draft characters per
+score. Notes, chords and rests each count as one event, including padding rests.
+The editor and code imports share this cap; complete tuplet groups and equal
+measure capacity across staffs are still required.
+Migration `0022` removes the G1–G7 restriction: Game and Victory parts, imports,
+keyboards and player progress accept MIDI 0–127 (C-1–G9). Player progress also
+accepts the 1,024-event target size introduced by `0021`. Existing melodies,
+published snapshots, attempts and hints are preserved.
+Migration `0023` validates optional `swing: 'long' | 'short'` metadata on complete
+eighth-note pairs. It preserves existing expression checks, grants, melodies and
+published snapshots; no columns or stored records are rewritten.
+Migration `0024` extends Victory to four staffs and all four Studio clefs, validates
+complete tuplets from 2 to 8, and supports every Studio meter (numerators 1–32;
+denominators 1, 2, 4, 8, 16, 32). It adds optional independent Victory meter and
+original tempo beat metadata, with quarter-note BPM stored as a number from 5 to
+2400. It updates optimistic saves and scheduling to preserve those settings and
+all four parts. Existing music and published snapshots retain their values.
 Migration `0017` saves challenge-song hint usage without letting stale devices
 or older clients erase it, preserving assistance disclosure across devices.
 Migration `0016` validates complete eighth- and quarter-note triplets in challenge
@@ -39,6 +64,32 @@ Existing rows and schedules are preserved. Red Bull migrations are independent.
 It uses your existing `public.users(id, username)` and Supabase Auth setup. It
 creates only Brodle tables/functions and does not change Red Bull ratings or
 create another profile trigger. Do not rerun a migration already applied.
+
+### Missing triplet validator when saving or submitting
+
+If a request fails with PostgreSQL code `42883` and
+`function public.brodle_valid_triplets(jsonb) does not exist`, the database is
+missing the helper introduced by `0016`. Later PL/pgSQL validators can be installed
+without resolving that dependency until the first save or submission.
+
+For a database already using `0019`, run
+`database/migrations/202611270020_restore_brodle_triplet_validator.sql` in the
+Supabase SQL Editor, then retry **Save now** and submission from the retained
+browser draft. This repair restores only the helper; it preserves melodies,
+published snapshots and the expression validation from `0019`. It also works
+after a complete, ordered migration history. Earlier setups should apply the
+missing migrations in order through `0020`.
+
+Do not rerun `0016` over `0019`: it replaces the expression-aware validators with
+older versions. A frontend redeployment alone cannot restore a database function.
+To confirm the helper is present after the repair, run:
+
+```sql
+select to_regprocedure('public.brodle_valid_triplets(jsonb)');
+-- Expected: brodle_valid_triplets(jsonb)
+```
+
+### Administrator access
 
 Then grant your account Brodle administrator access in SQL Editor, replacing the
 username with your actual public username:
@@ -86,6 +137,16 @@ Source / Artist plus independent Game melody and Victory melody scores. Each kee
 its selection/history when switching; a reload restores written music and source
 drafts, with a fresh Undo history. Empty Victory melody reuses Game after a win.
 
+**Swing eighths** in the **Tempo** window enables 2:1 long–short eighth-note playback for the selected
+Game or Victory score. Each score keeps its own setting, defaulting to straight;
+all of its staffs share the choice. Apply saves Swing, BPM and beat unit together
+as one Undo step; Cancel or Escape discards the dialog draft. These settings preserve written notes and
+measure lengths. Only complete undotted eighth pairs on quarter-note beats,
+within a bar, swing. Rests participate; ties sustain across the swung pair.
+Explicit tuplets, dotted rhythms and isolated eighths stay as written. Source
+stores `SWING = true`; compatible cloud note data carries long/short pair tags,
+which survive classic code export, game/guess playback and Victory playback.
+
 Apply migration `0018` after the earlier Brodle migrations before enabling cloud
 Studio saves. Browser recovery is scoped to the current account and melody, writes
 after each change and includes unapplied code. Cloud saves run every five seconds
@@ -113,14 +174,20 @@ separately. The left menu's new-melody action is consumed before editing, so
 refreshing restores the draft instead of starting another blank composition.
 Submit's “For future Brodles” explanation appears on hover or keyboard focus.
 
-Until Brodle's game format is extended, submission requires a single-note Game
-staff, up to two Victory staffs with Treble/Bass clefs, game-supported meters and
-G1–G7 pitches, and representable tempo/rhythm. Eighth/quarter 3:2 triplets work;
-other tuplets stay losslessly saved but block submission. Staccato, authored ties
-and Victory arpeggios are supported through optional note metadata after migration
-`0019`. Game remains monophonic: tied continuations share one guess, feedback and
-selection position. Players enter pitches only; articulation and timing are supplied. Tempo beat units are converted to equivalent quarter-note BPM only
-when exact and within 20–400. Nothing is silently dropped to publish a melody.
+After `0024`, submission supports every musical feature currently available in
+Studio: one monophonic Treble Game staff, up to four Victory staffs, all four clefs,
+all supported meters and tuplets from duplets through octuplets, swing, dotted
+rhythms, rests, ties, staccato and Victory chord arpeggios. Game and Victory can use
+different meters, keys, tempos and swing settings. Pitches span MIDI 0–127.
+Tempo accepts 20–400 in any Studio beat unit, including dotted units. Playback uses
+the exact equivalent quarter-note BPM (5–2400); notation retains the original unit.
+Written Victory rests remain silent, while an untouched Victory reuses Game.
+Game's tied continuations share one guess, feedback and selection position.
+Players enter pitches only; articulation and timing are supplied. Saves, review,
+published snapshots, library previews and winning playback retain every part.
+The compatibility code export also carries these settings, with up to 2,000,000
+characters for the combined arrangement; Studio retains its 250,000-character
+limit per score.
 
 ## Author workflow
 
@@ -243,8 +310,8 @@ they do not change saved melodies, attempts, or progress.
 ## Victory parts and chords
 
 In Studio, select **Victory melody**, then **Main part** or **Bass / second
-part**. Choose the clef for that part. Both the challenge and victory keyboards include G1–G7
-(MIDI 31–103), including every chromatic note in between. Clefs change notation, not the sound's octave.
+part**. Choose the clef for that part. Both the challenge and victory keyboards include
+C-1–G9 (MIDI 0–127), including every chromatic note in between. Clefs change notation, not the sound's octave.
 
 In the piano section, turn on **Chords** and tap keys to build the selected
 entry. Every change appears on the sheet and is saved to the browser draft
@@ -413,8 +480,8 @@ the melody, with at least one octave. C5–C6 uses C5–C6 (one octave); C5–B6
 uses C5–C7 (two octaves). G4–G6 uses C4–C7. Boundary Cs are included without
 adding an extra octave. On phones, each page includes its closing C, and the
 final C does not create a separate octave page.
-Both ends are always white keys, including melodies at the edges of the playable G1–G7
-range. Framing keys outside that playable range are disabled.
+Both ends are white keys. At the upper MIDI boundary the final octave ends at
+G9 (127), so the keyboard never requires a guess above the MIDI range.
 Studio keeps its full keyboard. Clear appears before Submit guess in every draft.
 The victory parts do not add notes to the guessing target. My melodies and admin
 review show the victory score and can play the full arrangement.

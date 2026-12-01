@@ -14,7 +14,7 @@ const tentativeFill=(events,caret,...args)=>m.tentativeFill(events,{...caret,tic
 const fill=(s,tick,pitch=60,duration='quarter',id=`n${tick}`)=>r(r(s,{type:'tool',duration}),{type:'fill',tick,pitch,id});
 const select=(s,id)=>r(r(s,{type:'mode',mode:'edit'}),{type:'select',id});
 function valid(s){
- assert.ok(totalTicks(s.events)>=16);assert.equal(totalTicks(s.events)%16,0);assert.ok(s.events.length<=64);
+ assert.ok(totalTicks(s.events)>=16);assert.equal(totalTicks(s.events)%16,0);assert.ok(s.events.length<=m.MAX_EVENTS);
  assert.equal(new Set(s.events.map(e=>e.id)).size,s.events.length);
  for(const span of timedEvents(s.events)){assert.ok(span.end>span.start);}
 }
@@ -75,10 +75,10 @@ test('Add measure and reset are atomic, complete and undoable without changing m
  assert.equal(r(emptyEditor(),{type:'clear'}).past.length,0);
 });
 test('event cap is checked after rest regeneration; a full score may still fill or add chord tones',()=>{
- let s=emptyEditor();for(let i=1;i<16;i++)s=r(s,{type:'add-measure'});assert.equal(s.events.length,64);
+ let s=emptyEditor();for(let i=1;i<m.MAX_EVENTS/4;i++)s=r(s,{type:'add-measure'});assert.equal(s.events.length,m.MAX_EVENTS);
  const full=s.events;s=r(s,{type:'add-measure'});assert.equal(s.events,full);
- const split=fill(s,0,60,'sixteenth');assert.equal(split.events,full,'split would exceed 64');
- s=fill(s,0,60);assert.equal(s.events.length,64);s=r(s,{type:'add-tone',id:'n0',pitch:64,toneId:'e'});assert.equal(eventTones(s.events[0]).length,2);
+ const split=fill(s,0,60,'sixteenth');assert.equal(split.events,full,'split would exceed the event cap');
+ s=fill(s,0,60);assert.equal(s.events.length,m.MAX_EVENTS);s=r(s,{type:'add-tone',id:'n0',pitch:64,toneId:'e'});assert.equal(eventTones(s.events[0]).length,2);
 });
 test('rhythmic cursor includes untouched offbeats and finer existing onsets; one exact append target',()=>{
  assert.deepEqual(targets(emptyEditor().events,'quarter'),[0,4,8,12,16]);
@@ -141,7 +141,7 @@ test('model rejects partial/invalid and final-expanded scores without changing h
  const candidates=[[],[{midi:60,beats:1}],[{midi:-1,beats:4}],[{midi:null,pitches:[60,64],beats:4}],
   [{midi:60,beats:.125}],[{midi:60,pitches:[60,60],beats:4}],
   [{midi:60,beats:1},{midi:62,beats:4},{midi:null,beats:1},{midi:null,beats:1}],
-  Array.from({length:17},()=>({midi:null,beats:4})),Array.from({length:65},()=>({midi:60,beats:4}))];
+  Array.from({length:m.MAX_EVENTS/4+1},()=>({midi:null,beats:4})),Array.from({length:m.MAX_EVENTS+1},()=>({midi:60,beats:4}))];
  for(const steps of candidates){const next=r(state,{type:'replace-score',steps,seed:'bad'});assert.equal(next.events,state.events);assert.equal(next.past,state.past);assert.equal(next.revision,0);}
  const stale=r(state,{type:'replace-score',steps:[{midi:60,beats:4}],seed:'stale',revision:1});assert.equal(stale,state);
 });

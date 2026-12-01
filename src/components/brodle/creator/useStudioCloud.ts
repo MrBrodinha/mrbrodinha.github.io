@@ -72,7 +72,7 @@ export function useStudioCloud(draft: ComposerDraft, setDraft: Dispatch<SetState
   }
   async function run(action: 'save' | 'submit' | 'schedule', date?: string) {
     if (!user || busy || loading) return;
-    if (draft.melody.length > MAX_MELODY_STEPS || (draft.finalMelody?.length ?? 0) > MAX_FINAL_STEPS || (draft.finalBass?.length ?? 0) > MAX_FINAL_STEPS) { setError('Use up to 256 steps for the challenge and 512 for each victory part.'); return; }
+    if (draft.melody.length > MAX_MELODY_STEPS || (draft.finalMelody?.length ?? 0) > MAX_FINAL_STEPS || (draft.finalBass?.length ?? 0) > MAX_FINAL_STEPS) { setError(`Use up to ${MAX_MELODY_STEPS} steps for the challenge and ${MAX_FINAL_STEPS} for each victory part.`); return; }
     if (action !== 'save' && !(draft.title ?? '').trim()) { setError('Add a title before submitting or scheduling.'); return; }
     if (action !== 'save' && !draft.melody.some((step) => step.midi !== null)) { setError('Add at least one note before submitting or scheduling.'); return; }
     const current = ++request.current;

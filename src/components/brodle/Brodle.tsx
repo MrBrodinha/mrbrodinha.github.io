@@ -69,7 +69,7 @@ function Brodle({ challenge, notice, navigation }: { challenge: GameChallenge; n
   const win = winningAttempt(progress, TARGET);
   const won = win !== null;
   const finished = won;
-  const victoryParts = useMemo(() => [MELODY_FINAL, challenge.finalBass ?? []], [MELODY_FINAL, challenge.finalBass]);
+  const victoryParts = useMemo(() => [MELODY_FINAL, challenge.finalBass ?? [], ...(challenge.finalExtraParts ?? []).map(part=>part.notes)], [MELODY_FINAL,challenge.finalBass,challenge.finalExtraParts]);
   const finalRange = useMemo(() => victoryPianoRange(victoryParts), [victoryParts]);
   const finalPlaying = playing === 'final';
   const pianoRange = finalPlaying && finalRange ? finalRange : challengeRange;
@@ -261,7 +261,7 @@ function Brodle({ challenge, notice, navigation }: { challenge: GameChallenge; n
 
   const lastAttempt = attempts[attempts.length - 1];
   const guessKey = KEY;
-  const guessNotation = useMemo(() => notationForGuess(guess, noteNaming, MELODY, guessKey, timeSignature, bpm), [guess, noteNaming, guessKey, MELODY, timeSignature, bpm]);
+  const guessNotation = useMemo(() => notationForGuess(guess, noteNaming, MELODY, guessKey, timeSignature, bpm, challenge.tempoBeat), [guess, noteNaming, guessKey, MELODY, timeSignature, bpm, challenge.tempoBeat]);
   const guessSelectionIndices = useMemo(() => [guessNotation.guessIndices.map((index) => index !== null && constraints[index].lockedMidi !== null ? null : index)], [guessNotation, constraints]);
   const selectedNoteIndex = selectedGuessIndex !== null && selectedGuessIndex < guess.length && constraints[selectedGuessIndex].lockedMidi === null ? selectedGuessIndex : null;
   const highlightedGuessNotes = useMemo(() => !finished && !freePlay && selectedNoteIndex !== null ? [guess[selectedNoteIndex]] : [], [finished, freePlay, guess, selectedNoteIndex]);
@@ -349,7 +349,7 @@ function Brodle({ challenge, notice, navigation }: { challenge: GameChallenge; n
           {storageError && <p role="status" className="progress-error">Your progress couldn’t be saved in this browser.{progressStatus === 'saved' ? ' It is saved to your account.' : ' Keep this tab open until it is saved.'}</p>}
 
           {attempts.length > 0 && <AttemptHistory key={attempts.length} attempts={attempts} selectedIndex={progress.selectedAttempt}
-            melody={MELODY} musicalKey={KEY} naming={noteNaming} timeSignature={timeSignature} bpm={bpm}
+            melody={MELODY} musicalKey={KEY} naming={noteNaming} timeSignature={timeSignature} bpm={bpm} tempoBeat={challenge.tempoBeat}
             playing={playing} finished={finished} onSelect={selectAttempt}
             onReplay={(index) => togglePlayback(attempts[index].notes, `attempt-${index}`)} onCopy={copyAttempt} />}
           <section className="play-panel brodle-panel" aria-label="Draft and piano">

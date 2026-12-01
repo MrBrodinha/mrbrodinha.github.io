@@ -36,7 +36,7 @@ type HeldNote = {
   holdTimer?: ReturnType<typeof setTimeout>;
 };
 
-export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 'beats' | 'triplet'>[] = MELODY, defaultBpm = BPM, fixedSound?: PianoSound) {
+export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 'beats' | 'triplet' | 'tuplet' | 'swing'>[] = MELODY, defaultBpm = BPM, fixedSound?: PianoSound) {
   const audioContext = useRef<AudioContext | null>(null);
   const masterGain = useRef<GainNode | null>(null);
   const reverbEnabled = useRef(false);
@@ -367,7 +367,7 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
   const playMelody = useCallback((melody: readonly PlayableStep[], id: string | null, bpm = defaultBpm) => playArrangement([melody], id, bpm), [playArrangement, defaultBpm]);
 
   const playNotes = useCallback((
-    notes: readonly number[], id: string | null, rhythm: readonly Pick<MelodyStep, 'midi' | 'beats' | 'triplet'>[] = defaultMelody,
+    notes: readonly number[], id: string | null, rhythm: readonly Pick<MelodyStep, 'midi' | 'beats' | 'triplet' | 'tuplet' | 'swing'>[] = defaultMelody,
   ) => playMelody(melodyForGuess(notes, rhythm), id), [playMelody, defaultMelody]);
 
   const startNote = useCallback(async (midi: number, source: string) => {

@@ -24,6 +24,7 @@ import {
   eventTicks,
   NOTE_VALUES,
   NOTE_TICKS,
+  MAX_EVENTS,
   TUPLET_RATIOS,
   resizedEvents,
   validPitch,
@@ -46,7 +47,7 @@ import type { Meter, TempoBeat } from './sheetEditorRhythm';
 import type { Clef } from './sheetEditorClefs';
 export type { Clef } from './sheetEditorClefs';
 export type Staff = { id: string; clef: Clef; events: ScoreEvent[] };
-export type Score = { meter: Meter; tempoBeat: TempoBeat; bpm: number; key: MusicalKey; staffs: Staff[] };
+export type Score = { meter: Meter; tempoBeat: TempoBeat; swing?: boolean; bpm: number; key: MusicalKey; staffs: Staff[] };
 export type NoteRef = { staffId: string; eventId: string; toneId: string };
 export type ScoreState = {
   score: Score;
@@ -68,12 +69,13 @@ export type ScoreState = {
   message: string;
 };
 export type ImportStaff = { id: string; clef: Clef; steps: ImportedStep[] };
-export type ImportedScore = { meter?: Meter; tempoBeat?: TempoBeat; bpm: number; key: MusicalKey; staffs: ImportStaff[] };
+export type ImportedScore = { meter?: Meter; tempoBeat?: TempoBeat; swing?: boolean; bpm: number; key: MusicalKey; staffs: ImportStaff[] };
 export type Action = (
+  | { type: 'swing'; value: boolean }
   | { type: 'piano-note'; midi: number; id: string }
   | { type: 'entry-kind'; value: 'note' | 'rest' }
   | { type: 'meter'; value: Meter }
-  | { type: 'tempo'; bpm: number; beat: TempoBeat }
+  | { type: 'tempo'; bpm: number; beat: TempoBeat; swing?: boolean }
   | { type: 'skip-rest'; duration: NoteValue }
   | { type: 'rest-value'; duration: NoteValue }
   | { type: 'event-duration'; duration: NoteValue }
@@ -196,6 +198,7 @@ export const validStaffId = (id: unknown): id is string =>
   typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(id);
 export function importScore(previous: Score, value: ImportedScore, seed: string): Score | null {
   if (
+    (value.swing !== undefined && typeof value.swing !== 'boolean') ||
     !Number.isInteger(value.bpm) ||
     value.bpm < 20 ||
     value.bpm > 400 ||
@@ -221,13 +224,14 @@ export function importScore(previous: Score, value: ImportedScore, seed: string)
   }
   if (staffs.some((s) => totalTicks(s.events) !== totalTicks(staffs[0].events))) return null;
   if (!totalTicks(staffs[0].events) || totalTicks(staffs[0].events) % bar) return null;
-  return { bpm: value.bpm, key: value.key, meter: { ...meter }, tempoBeat: { ...tempoBeat }, staffs };
+  return { bpm: value.bpm, key: value.key, meter: { ...meter }, tempoBeat: { ...tempoBeat }, ...(value.swing ? { swing: true } : {}), staffs };
 }
 export function equalScore(a: Score, b: Score) {
   return (
     meterName(a.meter) === meterName(b.meter) &&
     (a.tempoBeat?.duration ?? 'quarter') === (b.tempoBeat?.duration ?? 'quarter') &&
     Boolean(a.tempoBeat?.dotted) === Boolean(b.tempoBeat?.dotted) &&
+    Boolean(a.swing) === Boolean(b.swing) &&
     a.bpm === b.bpm &&
     a.key === b.key &&
     a.staffs.length === b.staffs.length &&
@@ -313,7 +317,7 @@ function resizeEvent(state: ScoreState, staff: Staff, event: ScoreEvent): ScoreS
   if (!score)
     return reject(
       state,
-      'This change cannot fit the group rules or the 64-event limit in every part. Nothing changed.',
+      `This change cannot fit the group rules or the ${MAX_EVENTS}-event limit in every part. Nothing changed.`,
     );
   const next = commit(
     state,
@@ -386,7 +390,7 @@ function batch(state: ScoreState, delta?: -1 | 1): ScoreState {
     if (!normalized)
       return reject(
         state,
-        'Deleting those notes would exceed 64 events in a staff. Nothing changed.',
+        `Deleting those notes would exceed ${MAX_EVENTS} events in a staff. Nothing changed.`,
       );
     staffs.push({ ...staff, events: normalized });
   }
@@ -449,7 +453,7 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
     case 'apply-tuplet': {
       if (state.mode !== 'edit') return reject(state, 'Switch to Edit melody to apply tuplets to a rest.');
       const score = scoreWithTuplet(state.score, action.staffId, action.eventId, action.count, action.duration, action.id);
-      if (!score) return reject(state, 'Tuplets need an empty rest span within one bar, with no notes or occupied groups, and at most 64 events. Nothing changed.');
+      if (!score) return reject(state, `Tuplets need an empty rest span within one bar, with no notes or occupied groups, and at most ${MAX_EVENTS} events. Nothing changed.`);
       const next = commit(state, score, 'Tuplet applied to the rest.');
       if (next === state) return state;
       const targetStaff = state.score.staffs.find(part => part.id === action.staffId)!;
@@ -474,20 +478,33 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
       const tone = eventTones(updated)[0];
       return { ...next, entryKind: action.value, rest: tone ? null : { staffId: staff.id, eventId: updated.id }, selection: tone ? [{ staffId: staff.id, eventId: updated.id, toneId: tone.id }] : [] };
     }
-    case 'tempo':
-      return Number.isInteger(action.bpm) && action.bpm >= 20 && action.bpm <= 400 && validTempoBeat(action.beat)
-        ? settings(state, { ...state.score, bpm: action.bpm, tempoBeat: { ...action.beat } }, 'Tempo updated.') : reject(state, 'Use a supported beat and an integer BPM from 20 to 400.');
+    case 'swing': {
+      if (typeof action.value !== 'boolean' || Boolean(state.score.swing) === action.value) return state;
+      const score = { ...state.score };
+      if (action.value) score.swing = true;
+      else delete score.swing;
+      return settings(state, score, action.value ? 'Swing eighths on (2:1).' : 'Straight eighths.');
+    }
+    case 'tempo': {
+      if (!Number.isInteger(action.bpm) || action.bpm < 20 || action.bpm > 400 || !validTempoBeat(action.beat)
+        || (action.swing !== undefined && typeof action.swing !== 'boolean'))
+        return reject(state, 'Use a supported beat and an integer BPM from 20 to 400.');
+      const score = { ...state.score, bpm: action.bpm, tempoBeat: { ...action.beat } };
+      if (action.swing === true) score.swing = true;
+      else if (action.swing === false) delete score.swing;
+      return settings(state, score, 'Tempo updated.');
+    }
     case 'meter': {
       if (!validMeter(action.value)) return reject(state, 'Choose a numerator from 1 to 32 and a supported denominator.');
       if (meterName(state.score.meter) === meterName(action.value)) return state;
       const length = measureTicks(action.value);
       const changed = state.score.staffs.map(staff => ({ ...staff, events: rebarEvents(staff.events, length) }));
-      if (changed.some(staff => !staff.events)) return reject(state, 'This meter cannot contain a tuplet group or fit the 64-event limit. Nothing changed.');
+      if (changed.some(staff => !staff.events)) return reject(state, `This meter cannot contain a tuplet group or fit the ${MAX_EVENTS}-event limit. Nothing changed.`);
       const capacity = Math.max(...changed.map(staff => totalTicks(staff.events!)));
       const staffs: Staff[] = [];
       for (const staff of changed) {
         const events = composeScore(staff.events!, protectedSpans(staff.events!), capacity, 'meter-' + staff.id, length);
-        if (!events) return reject(state, 'A staff would exceed 64 events. Nothing changed.');
+        if (!events) return reject(state, `A staff would exceed ${MAX_EVENTS} events. Nothing changed.`);
         staffs.push({ ...staff, events });
       }
       return commit(state, { ...state.score, meter: { ...action.value }, staffs }, 'Time signature updated; written values preserved.');
@@ -602,7 +619,7 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
           state,
           action.type === 'tie'
             ? 'Tie matching written pitches in touching adjacent events of one staff.'
-            : 'This change must fit available silence, the group rules and the 64-event cap. Nothing changed.',
+            : `This change must fit available silence, the group rules and the ${MAX_EVENTS}-event cap. Nothing changed.`,
         );
       const next = commit(
         state,
@@ -785,7 +802,7 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
       )
         return reject(state, 'Use one to four staffs with unique IDs.');
       const events = composeScore([], [], totalTicks(active.events), action.id, bar);
-      if (!events) return reject(state, 'The new staff needs more than 64 rests.');
+      if (!events) return reject(state, `The new staff needs more than ${MAX_EVENTS} rests.`);
       return {
         ...commit(
           state,
@@ -816,7 +833,7 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
           `bar-${state.revision}-${staff.id}`,
           bar,
         );
-        if (!events) return reject(state, 'A staff would exceed 64 events. No measures added.');
+        if (!events) return reject(state, `A staff would exceed ${MAX_EVENTS} events. No measures added.`);
         staffs.push({ ...staff, events });
       }
       return commit(
@@ -921,7 +938,7 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
       if (result.events === staff.events)
         return result.message === temporary.message ? state : reject(state, result.message);
       const projected = scoreWithPartEvents(state.score, staff.id, result.events);
-      if (!projected) return reject(state, 'A staff would exceed 64 events. Nothing changed.');
+      if (!projected) return reject(state, `A staff would exceed ${MAX_EVENTS} events. Nothing changed.`);
       const next = commit(state, projected, result.message);
       const placed =
         state.mode === 'place' && (partAction.type === 'fill' || partAction.type === 'add-tone')
@@ -967,6 +984,7 @@ export function isDefaultScore(score: Score) {
     meterName(score.meter) === '4/4' &&
     (score.tempoBeat ?? DEFAULT_TEMPO_BEAT).duration === 'quarter' &&
     !(score.tempoBeat ?? DEFAULT_TEMPO_BEAT).dotted &&
+    !score.swing &&
     score.staffs.length === 1 &&
     score.staffs[0].clef === 'treble' &&
     isInitialScore(score.staffs[0].events)

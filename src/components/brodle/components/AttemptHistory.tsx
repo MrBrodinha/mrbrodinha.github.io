@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { attemptSummary, feedbackLabels } from '../lib/feedback';
 import { melodyForGuess, notationForGuess, noteName, melodyAttackIndices } from '../lib/musicGame';
-import type { Attempt, MelodyStep, MusicalKey, NoteNaming, TimeSignature } from '../lib/musicGame';
+import type { Attempt, MelodyStep, MusicalKey, NoteNaming, TimeSignature, TempoBeat } from '../lib/musicGame';
 import BrodleIcon from './BrodleIcon';
 import FeedbackLegend from './FeedbackLegend';
 import SheetMusic from './SheetMusic';
@@ -14,6 +14,7 @@ type ScoreProps = {
   naming: NoteNaming;
   timeSignature: TimeSignature;
   bpm: number;
+  tempoBeat?: TempoBeat;
 };
 
 type Props = Omit<ScoreProps, 'attempt'> & {
@@ -26,10 +27,10 @@ type Props = Omit<ScoreProps, 'attempt'> & {
   onCopy: (index: number) => void;
 };
 
-function AttemptScore({ attempt, melody, musicalKey, naming, timeSignature, bpm }: ScoreProps) {
+function AttemptScore({ attempt, melody, musicalKey, naming, timeSignature, bpm, tempoBeat }: ScoreProps) {
   const key = musicalKey;
-  const notation = useMemo(() => notationForGuess(attempt.notes, naming, melody, key, timeSignature, bpm),
-    [attempt, naming, melody, key, timeSignature, bpm]);
+  const notation = useMemo(() => notationForGuess(attempt.notes, naming, melody, key, timeSignature, bpm, tempoBeat),
+    [attempt, naming, melody, key, timeSignature, bpm, tempoBeat]);
   const sequence = melodyForGuess(attempt.notes, melody), indices = melodyAttackIndices(sequence);
   const label = sequence.map((step, i) => {
     if (step.midi === null) return step.rhythm;
@@ -41,7 +42,7 @@ function AttemptScore({ attempt, melody, musicalKey, naming, timeSignature, bpm 
     musicalKey={key} naming={naming} bpm={bpm} timeSignature={timeSignature} label={label} />;
 }
 
-export default function AttemptHistory({ attempts, selectedIndex, melody, musicalKey, naming, timeSignature, bpm,
+export default function AttemptHistory({ attempts, selectedIndex, melody, musicalKey, naming, timeSignature, bpm, tempoBeat,
   playing, finished, onSelect, onReplay, onCopy }: Props) {
   const [expanded, setExpanded] = useState(true);
   const detailsId = useId();
@@ -86,7 +87,7 @@ export default function AttemptHistory({ attempts, selectedIndex, melody, musica
           }}>
           {index !== latestIndex && <p className="attempt-summary">{attemptSummary(attempts[index])}</p>}
           <MelodyPitchNotice notes={attempts[index].notes} target={melody.flatMap(step => step.midi === null ? [] : [step.midi])} />
-          <AttemptScore attempt={attempts[index]} melody={melody} musicalKey={musicalKey} naming={naming} timeSignature={timeSignature} bpm={bpm} />
+          <AttemptScore attempt={attempts[index]} melody={melody} musicalKey={musicalKey} naming={naming} timeSignature={timeSignature} bpm={bpm} tempoBeat={tempoBeat} />
         </div>
         {index !== latestIndex && <div className="attempt-result-actions">
           <button type="button" className="brodle-button" onClick={() => onReplay(index)} aria-label={`${playing === `attempt-${index}` ? 'Stop' : 'Replay'} attempt ${index + 1}`}>

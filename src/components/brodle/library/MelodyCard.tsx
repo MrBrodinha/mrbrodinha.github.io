@@ -5,18 +5,20 @@ import { melodyToAbc, keyName } from '../lib/musicGame';
 import { recordDraft } from '../lib/melodyLibrary';
 import type { MelodyRecord } from '../lib/melodyLibrary';
 import type { usePianoAudio } from '../hooks/usePianoAudio';
-import { victoryNotation } from '../lib/victoryMusic';
+import { arrangementNotation } from '../lib/victoryMusic';
 import SheetMusic from '../components/SheetMusic';
 import BrodleIcon from '../components/BrodleIcon';
 import MelodyDifficulty from '../components/MelodyDifficulty';
-import { victorySettings } from '../creator/melodyComposer';
+import { victorySettings, victoryParts } from '../creator/melodyComposer';
 import MelodyCodePreview from './MelodyCodePreview';
 
 export default function MelodyCard({ row, audio, children, dangerAction, reviewForm, naming = 'letters', showCode = false }: { naming?: NoteNaming; row: MelodyRecord; audio: ReturnType<typeof usePianoAudio>; children: ReactNode; dangerAction?: ReactNode; reviewForm?: ReactNode; showCode?: boolean }) {
   const [open, setOpen] = useState(false);
   const draft = recordDraft(row);
   const final = victorySettings(draft);
-  const hasVictory = Boolean(draft.finalMelody?.length || draft.finalBass?.length || final.bpm !== draft.bpm || final.key !== draft.key);
+  const parts = victoryParts(draft);
+  const finalMeter = draft.finalTimeSignature ?? draft.timeSignature;
+  const hasVictory = Boolean(draft.finalExtraParts?.length || draft.finalMelody?.length || draft.finalBass?.length || final.bpm !== draft.bpm || final.key !== draft.key);
   const isPlaying = audio.playing === row.id;
   const isEndingPlaying = audio.playing === row.id + ':final';
   return <article className="brodle-panel melody-card" data-melody-id={row.id}>
@@ -25,11 +27,11 @@ export default function MelodyCard({ row, audio, children, dangerAction, reviewF
     <MelodyDifficulty melody={draft.melody} showDetails />
     {row.source && <p className="library-muted">{row.source}</p>}
     <details className="melody-preview" onToggle={(event) => setOpen(event.currentTarget.open)}><summary>View sheet music</summary>
-      {open && <SheetMusic abc={melodyToAbc(draft.melody, naming, draft.key, draft.bpm, draft.timeSignature)} musicalKey={draft.key} naming={naming} bpm={draft.bpm} timeSignature={draft.timeSignature} wrap />}
-      {open && hasVictory ? <><p className="library-muted">Victory arrangement · {keyName(final.key, naming)} · {final.bpm} BPM</p><SheetMusic abc={victoryNotation(draft.finalMelody?.length ? draft.finalMelody : draft.melody, draft.finalBass ?? [], naming, final.key, final.bpm, draft.timeSignature, draft.finalClef, draft.finalBassClef)} musicalKey={final.key} naming={naming} bpm={final.bpm} timeSignature={draft.timeSignature} wrap /></> : null}
+      {open && <SheetMusic abc={melodyToAbc(draft.melody, naming, draft.key, draft.bpm, draft.timeSignature, draft.tempoBeat)} musicalKey={draft.key} naming={naming} bpm={draft.bpm} timeSignature={draft.timeSignature} wrap />}
+      {open && hasVictory ? <><p className="library-muted">Victory arrangement · {keyName(final.key, naming)} · {final.bpm} BPM</p><SheetMusic abc={arrangementNotation(parts.filter((part,index)=>index===0||part.notes.length), naming, final.key, final.bpm, finalMeter, draft.finalTempoBeat).abc} musicalKey={final.key} naming={naming} bpm={final.bpm} timeSignature={finalMeter} wrap /></> : null}
     </details>
     <div className="melody-playback" role="group" aria-label="Listen to melody"><button type="button" className={'library-button library-button--play' + (isPlaying ? ' is-playing' : '')} aria-label={isPlaying ? 'Stop melody' : 'Play melody'} onClick={() => isPlaying ? audio.stopAudio() : void audio.playMelody(draft.melody, row.id, draft.bpm)}><BrodleIcon name={isPlaying ? 'stop' : 'play'} />{isPlaying ? 'Stop melody' : 'Melody'}</button>
-      {hasVictory ? <button type="button" className={'library-button library-button--play' + (isEndingPlaying ? ' is-playing' : '')} aria-label={isEndingPlaying ? 'Stop victory melody' : 'Play victory melody'} onClick={() => isEndingPlaying ? audio.stopAudio() : void audio.playArrangement([draft.finalMelody?.length ? draft.finalMelody : draft.melody, draft.finalBass ?? []], row.id + ':final', final.bpm)}><BrodleIcon name={isEndingPlaying ? 'stop' : 'play'} />{isEndingPlaying ? 'Stop victory' : 'Victory'}</button> : null}
+      {hasVictory ? <button type="button" className={'library-button library-button--play' + (isEndingPlaying ? ' is-playing' : '')} aria-label={isEndingPlaying ? 'Stop victory melody' : 'Play victory melody'} onClick={() => isEndingPlaying ? audio.stopAudio() : void audio.playArrangement(parts.map(part=>part.notes), row.id + ':final', final.bpm)}><BrodleIcon name={isEndingPlaying ? 'stop' : 'play'} />{isEndingPlaying ? 'Stop victory' : 'Victory'}</button> : null}
     </div>
     {showCode && <MelodyCodePreview draft={draft} title={row.title || 'Untitled melody'} />}
     {row.review_note && <p className="review-note">Review: {row.review_note}</p>}

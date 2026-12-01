@@ -1,4 +1,4 @@
-import RhythmSymbol from '../../brodle/components/RhythmSymbol';
+import RhythmSymbol, { RhythmGlyph } from '../../brodle/components/RhythmSymbol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import abcjs from 'abcjs';
@@ -34,7 +34,6 @@ import type {
 import { scoreNotation, legalCut } from './sheetEditorNotation';
 import type { ScoreFragment } from './sheetEditorNotation';
 import { scoreRowCuts } from './sheetEditorLayout';
-import { eventData } from './sheetEditorCode';
 import { inputPitch, refKey, scoreWithPartEvents } from './scoreModel';
 import type { Score, NoteRef } from './scoreModel';
 
@@ -123,8 +122,19 @@ type Scene = {
   tune: ReturnType<typeof abcjs.renderAbc>[number];
   events: readonly ScoreEvent[];
   score: Score;
-  signature: string;
   mapping: ScoreFragment[];
+};
+type EntryPreview = {
+  key: string;
+  base: Scene;
+  command: Command;
+  x: number;
+  y: number;
+  scale: number;
+  ledgerLines: number[];
+  accidental: string;
+  event: ScoreEvent;
+  anchorId: string;
 };
 const STAFF_ACTION_GAP = 48;
 const snapshot = (props: Props): Score =>
@@ -134,17 +144,6 @@ const snapshot = (props: Props): Score =>
     key: 'C',
     staffs: [{ id: 'staff-1', clef: 'treble', events: props.events as ScoreEvent[] }],
   };
-const signature = (score: Score) =>
-  JSON.stringify({
-    meter: score.meter ?? DEFAULT_METER, tempoBeat: score.tempoBeat ?? DEFAULT_TEMPO_BEAT,
-    bpm: score.bpm,
-    key: score.key,
-    staffs: score.staffs.map((s) => ({
-      id: s.id,
-      clef: s.clef,
-      events: s.events.map(eventData),
-    })),
-  });
 function candidateScore(props: Props, command: Command): Score | null {
   if (props.allowChords === false && command.kind === 'add-tone') return null;
   const score = snapshot(props),
@@ -387,7 +386,6 @@ function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, z
       tune,
       score,
       events: score.staffs[0].events,
-      signature: signature(score),
       mapping: notation.fragments,
     };
     bindEvents(scene, score);
@@ -463,6 +461,7 @@ function measuredTargets(scene: Scene, duration: EntryTool['duration']) {
             {
               tick,
               staffId: staff.id,
+              anchorId: span.id,
               row: span.row,
               geometry: scene.rows[span.row].geometry,
               bottomMidi: scene.rows[span.row].bottomMidi,
@@ -499,12 +498,8 @@ export default function EditableStaff(props: Props) {
   const canvas = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const committed = useRef<Scene | null>(null);
-  const candidate = useRef<{
-    key: string;
-    scene: Scene;
-    command: Command;
-  } | null>(null);
-  const promotion = useRef<Scene | null>(null);
+  const candidate = useRef<EntryPreview | null>(null);
+  const [entryPreview, setEntryPreview] = useState<EntryPreview | null>(null);
   const frame = useRef<number | null>(null);
   const gesture = useRef<
     | (Gesture & {
@@ -529,12 +524,8 @@ export default function EditableStaff(props: Props) {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     candidate.current = null;
+    setEntryPreview(null);
     if (preview.current) preview.current.style.display = 'none';
-    if (canvas.current) canvas.current.style.visibility = 'visible';
-    if (surface.current && committed.current) {
-      surface.current.style.width = committed.current.width + 'px';
-      surface.current.style.height = committed.current.height + 'px';
-    }
   }, []);
 
   const showPreview = useCallback(
@@ -543,7 +534,7 @@ export default function EditableStaff(props: Props) {
       version = latest.current.modeVersion,
       revision = latest.current.revision,
       epoch = latest.current.interactionVersion ?? 0,
-    ): Scene | null => {
+    ): EntryPreview | null => {
       const base = committed.current;
       const target = preview.current;
       const current = latest.current;
@@ -561,48 +552,56 @@ export default function EditableStaff(props: Props) {
         !surface.current
       )
         return null;
+      const key = JSON.stringify([command, current.duration, current.dotted, current.staccato,
+        current.accidental, current.entryAccidental, current.entryKind, current.activeStaffId, current.allowChords]);
+      if (candidate.current?.key === key && candidate.current.base === base)
+        return candidate.current;
       const pending = candidateScore(current, command);
       if (!pending) {
         clearPreview();
         return null;
       }
-      const key = JSON.stringify(command) + '|' + signature(pending) + '|' + base.zoom;
-      if (
-        candidate.current?.key === key &&
-        candidate.current.scene.viewportWidth === base.viewportWidth
-      )
-        return candidate.current.scene;
-      try {
-        target.style.display = 'block';
-        target.style.visibility = 'hidden';
-        const scene = engrave(target, pending, base.viewportWidth, base.zoom, Boolean(current.onProperty || current.onAddMeasure || current.staffActions));
-        // abcjs sets position:relative on its responsive container. The candidate
-        // must stay over the committed canvas, not flow below it.
-        target.style.position = 'absolute';
-        target.style.left = '0';
-        target.style.top = '0';
-        scene.svg.querySelectorAll<SVGElement>('[data-event-id]').forEach((note) => {
-          note.classList.toggle('sheet-editor-preview-note', note.dataset.eventId === (command.kind === 'fill' ? '__pending_note__' : command.eventId));
-        });
-        candidate.current = { key, scene, command };
-        surface.current.style.width = Math.max(base.width, scene.width) + 'px';
-        surface.current.style.height = Math.max(base.height, scene.height) + 'px';
-        if (canvas.current) canvas.current.style.visibility = 'hidden';
-        target.style.visibility = 'visible';
-        return scene;
-      } catch {
+      const staffId = command.staffId ?? current.activeStaffId ?? base.score.staffs[0].id;
+      const tick = command.kind === 'fill' ? command.tick : base.columns.find(column =>
+        column.staffId === staffId && column.id === command.eventId)?.start;
+      const position = measuredTargets(base, current.duration).find(point =>
+        point.staffId === staffId && point.tick === tick);
+      const event = pending.staffs.find(staff => staff.id === staffId)?.events.find(event =>
+        event.id === (command.kind === 'fill' ? '__pending_note__' : command.eventId));
+      if (!position || !event || tick === undefined) {
         clearPreview();
-        setError('The preview is not ready. Please try again.');
         return null;
       }
+      const tones = eventTones(event);
+      const tone = tones.find(tone => tone.id === '__pending_tone__') ?? tones[0];
+      const rest = !tone;
+      const y = rest ? position.geometry.bottom - 4 * position.geometry.step
+        : pitchY(pitchMidi({ ...tone.spelling, accidental: 0 }), position.geometry, position.bottomMidi);
+      const ledgerLines: number[] = [];
+      if (!rest) {
+        for (let line = position.geometry.bottom - 10 * position.geometry.step; line >= y; line -= 2 * position.geometry.step) ledgerLines.push(line);
+        for (let line = position.geometry.bottom + 2 * position.geometry.step; line <= y; line += 2 * position.geometry.step) ledgerLines.push(line);
+      }
+      const explicit = (current.entryAccidental ?? current.accidental) !== 'key'
+        || (command.kind === 'add-tone' && command.spelling);
+      const accidental = tone?.spelling.accidental;
+      const next: EntryPreview = { key, base, command, event, x: position.x, y,
+        scale: position.geometry.step / 5, ledgerLines,
+        accidental: rest || !explicit ? '' : accidental === -1 ? '♭' : accidental === 1 ? '♯' : '♮',
+        anchorId: position.anchorId,
+      };
+      // Preview only the entry at the committed coordinates. Spacing, wrapping,
+      // other staffs and the surface size change after the score is committed.
+      candidate.current = next;
+      setEntryPreview(next);
+      target.style.display = 'block';
+      return next;
     },
     [clearPreview],
   );
 
   useEffect(() => {
     gesture.current = null;
-    if (promotion.current?.signature !== signature(snapshot(latest.current)))
-      promotion.current = null;
     clearPreview();
   }, [
     props.mode,
@@ -615,9 +614,8 @@ export default function EditableStaff(props: Props) {
 
   useEffect(() => {
     const element = canvas.current,
-      scroll = viewport.current,
-      overlay = preview.current;
-    if (!element || !scroll || !overlay) return;
+      scroll = viewport.current;
+    if (!element || !scroll) return;
     let lastWidth = -1,
       retryFrame: number | null = null,
       retries = 0;
@@ -629,22 +627,12 @@ export default function EditableStaff(props: Props) {
       gesture.current = null;
       clearPreview();
       try {
-        let scene = promotion.current;
-        promotion.current = null;
-        if (
-          scene?.signature === signature(snapshot(latest.current)) &&
-          scene.viewportWidth === width &&
-          scene.zoom === (latest.current.zoom ?? 1)
-        ) {
-          // Promote the actual preview SVG: no second layout can move the note.
-          element.replaceChildren(...overlay.childNodes);
-          element.style.width = scene.width + 'px';
-          element.style.height = scene.height + 'px';
-          element.style.paddingBottom = '0';
-          scene.element = element;
-          bindEvents(scene, snapshot(latest.current));
-        } else scene = engrave(element, snapshot(latest.current), width, latest.current.zoom ?? 1, Boolean(latest.current.onProperty || latest.current.onAddMeasure || latest.current.staffActions));
+        const scene = engrave(element, snapshot(latest.current), width, latest.current.zoom ?? 1, Boolean(latest.current.onProperty || latest.current.onAddMeasure || latest.current.staffActions));
         committed.current = scene;
+        if (surface.current) {
+          surface.current.style.width = scene.width + 'px';
+          surface.current.style.height = scene.height + 'px';
+        }
         clearPreview();
         retries = 0;
         setError('');
@@ -669,7 +657,6 @@ export default function EditableStaff(props: Props) {
       if (Math.round(scroll.clientWidth) === lastWidth) return;
       layoutVersion.current++;
       gesture.current = null;
-      promotion.current = null;
       clearPreview();
       clearTimeout(timer);
       timer = setTimeout(render, 80);
@@ -681,7 +668,6 @@ export default function EditableStaff(props: Props) {
         cancelAnimationFrame(frame.current);
         frame.current = null;
       }
-      promotion.current = null;
       if (!keyboardPreview.current) clearPreview();
     };
     window.addEventListener('scroll', cancel, true);
@@ -836,31 +822,29 @@ export default function EditableStaff(props: Props) {
       epoch = latest.current.interactionVersion ?? 0,
     ) => {
       const current = latest.current;
+      const base = committed.current;
       if (
         current.locked ||
         (current.interactionVersion ?? 0) !== epoch ||
         current.mode !== 'place' ||
         current.modeVersion !== version ||
-        current.revision !== revision
+        current.revision !== revision ||
+        !base ||
+        viewport.current?.clientWidth !== base.viewportWidth ||
+        base.zoom !== (current.zoom ?? 1) ||
+        (current.score ? base.score !== current.score : base.events !== current.events)
       )
         return;
-      const scene = showPreview(command, version, revision, epoch);
-      if (scene) {
-        if (frame.current !== null) cancelAnimationFrame(frame.current);
-        frame.current = null;
-        promotion.current = scene;
-      }
-      if (scene || !candidateScore(current, command)) {
-        if (command.kind === 'fill')
-          current.onPlace({
-            tick: command.tick,
-            pitch: command.pitch,
-            ...(current.score ? { staffId: command.staffId ?? current.activeStaffId } : {}),
-          });
-        else current.onAddTone(command);
-      }
+      clearPreview();
+      if (command.kind === 'fill')
+        current.onPlace({
+          tick: command.tick,
+          pitch: command.pitch,
+          ...(current.score ? { staffId: command.staffId ?? current.activeStaffId } : {}),
+        });
+      else current.onAddTone(command);
     },
-    [showPreview],
+    [clearPreview],
   );
   function schedule(command: Command, keyboard = false) {
     if (latest.current.locked || latest.current.mode !== 'place') return;
@@ -872,12 +856,11 @@ export default function EditableStaff(props: Props) {
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
       if (layout !== layoutVersion.current) return;
-      const scene = showPreview(command, version, revision, epoch);
+      const preview = showPreview(command, version, revision, epoch);
       keyboardPreview.current = keyboard;
-      if (keyboard && scene) {
-        const id = command.kind === 'fill' ? '__pending_note__' : command.eventId;
-        scene.svg
-          .querySelector<SVGGraphicsElement>(`[data-event-id="${id}"]`)
+      if (keyboard && preview) {
+        preview.base.svg
+          .querySelector<SVGGraphicsElement>(`[data-event-id="${preview.anchorId}"]`)
           ?.scrollIntoView?.({ block: 'nearest' });
       }
     });
@@ -1182,7 +1165,20 @@ export default function EditableStaff(props: Props) {
             ref={preview}
             className="sheet-editor-canvas sheet-editor-preview"
             aria-hidden="true"
-          />
+          >
+            {entryPreview && <svg width={entryPreview.base.width} height={entryPreview.base.height}
+              viewBox={`0 ${entryPreview.base.svg.viewBox.baseVal.y ?? 0} ${entryPreview.base.svg.viewBox.baseVal.width} ${entryPreview.base.svg.viewBox.baseVal.height}`}>
+              <g className="sheet-editor-ghost" data-preview-tick={entryPreview.command.kind === 'fill' ? entryPreview.command.tick : undefined}>
+                {entryPreview.ledgerLines.map(y => <line key={y} x1={entryPreview.x - 8 * entryPreview.scale} x2={entryPreview.x + 8 * entryPreview.scale} y1={y} y2={y} stroke="currentColor" strokeWidth="1.2" />)}
+                <g transform={`translate(${entryPreview.x} ${entryPreview.y}) scale(${entryPreview.scale})`}>
+                  {entryPreview.accidental && <text x="-18" y="4" fill="currentColor" fontSize="18">{entryPreview.accidental}</text>}
+                  <RhythmGlyph duration={entryPreview.event.duration} rest={!eventTones(entryPreview.event).length}
+                    dotted={entryPreview.event.dotted} staccato={entryPreview.event.staccato} triplet={entryPreview.event.tuplet?.count === 3} />
+                  {entryPreview.event.tuplet && entryPreview.event.tuplet.count !== 3 && <text x="-8" y="-21" fill="currentColor" fontSize="10">{entryPreview.event.tuplet.count}</text>}
+                </g>
+              </g>
+            </svg>}
+          </div>
         </div>
       </div>
     </section>

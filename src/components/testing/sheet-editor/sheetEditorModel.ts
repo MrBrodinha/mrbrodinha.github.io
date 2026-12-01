@@ -21,6 +21,8 @@ export {
   measureTicks, meterBeatTicks, meterName, tempoBeatTicks, secondsForTicks, beamTicks, validMeter, validTempoBeat, DEFAULT_METER, DEFAULT_TEMPO_BEAT,
 } from './sheetEditorRhythm';
 import { makeStep } from '../../brodle/creator/melodyComposer';
+import { MAX_PART_EVENTS } from '../../brodle/lib/musicGame';
+export { swingPairs, swingScale } from '../../brodle/lib/musicGame';
 
 export const NOTE_VALUES = ['sixteenth', 'eighth', 'quarter', 'half', 'whole'] as const;
 export type NoteValue = (typeof NOTE_VALUES)[number] | 'thirty-second';
@@ -43,7 +45,7 @@ export function naturalAt(step: number) {
     letter = DIATONIC[((step % 7) + 7) % 7] as WrittenPitch['letter'];
   return pitchMidi({ letter, octave, accidental: 0 });
 }
-export const MAX_EVENTS = 64;
+export const MAX_EVENTS = MAX_PART_EVENTS;
 export const MAX_TONES = 8;
 export type Accidental = -1 | 0 | 1;
 export type WrittenPitch = {
@@ -635,7 +637,7 @@ function editPitch(state: EditorState, event: ScoreEvent, pitch: WrittenPitch, m
 const blocked = (state: EditorState) => ({
   ...state,
   message:
-    'That span cannot fit the protected group rules or the 64-event limit. The score was not changed.',
+    `That span cannot fit the protected group rules or the ${MAX_EVENTS}-event limit. The score was not changed.`,
 });
 export type ImportedStep = {
   midi: number | null;

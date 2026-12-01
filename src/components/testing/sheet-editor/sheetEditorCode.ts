@@ -65,7 +65,7 @@ export function eventData(event: ScoreEvent) {
   };
 }
 export function scoreCodeSnapshot(score: import('./scoreModel').Score) {
-  let code = `export const BPM = ${score.bpm};\nexport const KEY = ${JSON.stringify(score.key)};\nexport const TIME_SIGNATURE = '${meterName(score.meter)}';\nexport const TEMPO_BEAT = ${JSON.stringify(score.tempoBeat ?? DEFAULT_TEMPO_BEAT)};\n\n${TUPLET_TYPE}\n${SCORE_EVENT_TYPE}\n${RICH_SCORE_STAFF_TYPE}\nexport const STAVES: ScoreStaff[] = [\n`;
+  let code = `export const BPM = ${score.bpm};\nexport const KEY = ${JSON.stringify(score.key)};\nexport const TIME_SIGNATURE = '${meterName(score.meter)}';\nexport const TEMPO_BEAT = ${JSON.stringify(score.tempoBeat ?? DEFAULT_TEMPO_BEAT)};\n${score.swing ? 'export const SWING = true;\n' : ''}\n${TUPLET_TYPE}\n${SCORE_EVENT_TYPE}\n${RICH_SCORE_STAFF_TYPE}\nexport const STAVES: ScoreStaff[] = [\n`;
   const ranges: Record<string, CodeRange> = {};
   for (const staff of score.staffs) {
     code += `  { id: ${JSON.stringify(staff.id)}, clef: ${JSON.stringify(staff.clef)}, steps: [\n`;

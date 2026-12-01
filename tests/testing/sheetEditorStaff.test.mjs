@@ -98,9 +98,9 @@ function mount(t, changes = {}, fragments = [], options = {}) {
   }
   render();
   const event = (changes = {}) => ({ clientX: 200, clientY: 140, button: 0, isPrimary: true, pointerId: 1, pointerType: 'mouse', currentTarget: viewport, target: element(), ...changes });
-  return { calls, props, event, render, root: () => root.props, nodes: () => nodes, get notes(){return canvas.querySelector().notes;}, viewport, canvas, preview, listeners,
+  return { calls, props, event, render, root: () => root.props, nodes: () => nodes, get notes(){return canvas.querySelector().notes;}, viewport, canvas, preview, surface, listeners,
     renders: () => renders, disconnected: () => disconnected, engravingOptions: () => engravingOptions,
-    frames:()=> {const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn());},
+    frames:()=> {const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn());if(host.dirty)render();},
     inverse: matrix => { inverse = matrix; }, valid: value => { valid = value; }, resize: () => resize(),
   };
 }
@@ -112,6 +112,58 @@ const finalSystemCenter=(staff,count=staff.props.score?.staffs.length??1)=>{
 };
 const tap=(staff,x=175,y=140,type='mouse')=>{const e=staff.event({clientX:x,clientY:y,pointerType:type});staff.root().onPointerDown(e);staff.root().onPointerUp(e);};
 const key=(staff,value,extra={})=>staff.root().onKeyDown({key:value,target:staff.viewport,currentTarget:staff.viewport,preventDefault(){},stopPropagation(){},...extra});
+test('hover and pointer down keep the committed staff visible and its layout unchanged until placement', t => {
+ const staff=mount(t,{duration:'sixteenth'});
+ const svg=staff.canvas.querySelector(),renders=staff.renders();
+ const size={width:staff.surface.style.width,height:staff.surface.style.height};
+ const positions=staff.notes.map(note=>note.getBBox());
+ staff.root().onPointerMove(staff.event({clientX:220}));staff.frames();
+ assert.notEqual(staff.canvas.style.visibility,'hidden');
+ assert.equal(staff.canvas.querySelector(),svg);
+ assert.equal(staff.renders(),renders,'hover must not engrave a hypothetical score');
+ assert.deepEqual({width:staff.surface.style.width,height:staff.surface.style.height},size);
+ assert.deepEqual(staff.notes.map(note=>note.getBBox()),positions);
+ const event=staff.event({clientX:220});staff.root().onPointerDown(event);
+ assert.notEqual(staff.canvas.style.visibility,'hidden');assert.equal(staff.renders(),renders);
+ assert.equal(staff.calls.some(call=>call[0]==='place'),false);
+ staff.root().onPointerUp(event);
+ assert.deepEqual(staff.calls.find(call=>call[0]==='place'),['place',{tick:units(2),pitch:64}]);
+ assert.equal(staff.renders(),renders,'the accepted score update triggers engraving, not the gesture');
+ staff.props.events=model.tentativeFill(staff.props.events,{tick:units(2),pitch:64},staff.props,'placed');
+ staff.props.revision++;staff.render();
+ assert.notEqual(staff.canvas.querySelector(),svg);assert.ok(staff.renders()>renders);
+});
+test('a note that will extend the score keeps every staff and the trailing controls fixed while aiming', t => {
+ const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:
+   ['upper','lower'].map((id,index)=>({id,clef:index?'bass':'treble',events:model.initialEvents().map(event=>({...event,id:id+event.id}))}))};
+ const staff=mount(t,{score,events:score.staffs[1].events,activeStaffId:'lower',duration:'whole',onAddMeasure(){}});
+ const svg=staff.canvas.querySelector(),renders=staff.renders(),size={...staff.surface.style};
+ const measure=staff.nodes().find(node=>node.props?.className==='score-add-measure').props.style;
+ const guide=staff.nodes().find(node=>node.props?.['data-staff-id']==='lower'&&node.props['data-tick']===units(12));assert.ok(guide);
+ const x=flatten(guide).find(node=>node.type==='line').props.x1;
+ staff.root().onPointerMove(staff.event({clientX:x,clientY:400}));staff.frames();
+ assert.ok(staff.nodes().some(node=>node.props?.className==='sheet-editor-ghost'));
+ assert.equal(staff.canvas.querySelector(),svg);assert.equal(staff.renders(),renders);assert.deepEqual(staff.surface.style,size);
+ assert.deepEqual(staff.nodes().find(node=>node.props?.className==='score-add-measure').props.style,measure);
+ tap(staff,x,400);assert.deepEqual(staff.calls.find(call=>call[0]==='place'),['place',{tick:units(12),pitch:43,staffId:'lower'}]);
+ assert.equal(staff.renders(),renders);
+});
+test('rest entry and adding a chord tone show only the entry symbol at the existing coordinates', t => {
+ const staff=mount(t,{entryKind:'rest',duration:'eighth',dotted:true});
+ staff.root().onPointerMove(staff.event({clientX:175}));staff.frames();
+ let ghost=staff.nodes().find(node=>node.props?.className==='sheet-editor-ghost');assert.ok(ghost);
+ let glyph=flatten(ghost).find(node=>typeof node.type==='function');
+ assert.equal(glyph.props.rest,true);assert.equal(glyph.props.duration,'eighth');assert.equal(glyph.props.dotted,true);
+ assert.equal(staff.renders(),1);
+ staff.props.entryKind='note';staff.props.dotted=false;staff.props.duration='whole';
+ staff.props.events=[{id:'chord',midi:60,duration:'quarter'},...model.initialEvents().slice(1)];staff.props.revision++;staff.render();
+ const renders=staff.renders();staff.root().onPointerMove(staff.event({clientX:175,clientY:130}));staff.frames();
+ ghost=staff.nodes().find(node=>node.props?.className==='sheet-editor-ghost');assert.ok(ghost);
+ glyph=flatten(ghost).find(node=>typeof node.type==='function');
+ assert.equal(glyph.props.rest,false);assert.equal(glyph.props.duration,'quarter','adding a tone keeps the existing chord rhythm');
+ assert.ok(flatten(ghost).some(node=>node.props?.transform==='translate(175 130) scale(1)'));
+ assert.equal(staff.renders(),renders);tap(staff,175,130);assert.equal(staff.calls.filter(call=>call[0]==='add-tone').length,1);
+});
 test('later systems use local targets and cancel held gestures on layout-only changes',t=>{
  let state=model.emptyEditor();for(let i=0;i<4;i++)state=model.editorReducer(state,{type:'add-measure'});
  const staff=mount(t,{events:state.events});const guides=staff.nodes().filter(n=>n.props?.['data-tick']!==undefined);
@@ -138,12 +190,14 @@ test('dirty locks cancel held previews/native requests, preserve selection and r
  staff.props.mode='edit';staff.props.modeVersion=1;staff.props.locked=true;staff.render();
  const selected=staff.calls.filter(c=>c[0]==='select').length;key(staff,'ArrowRight');assert.equal(staff.calls.filter(c=>c[0]==='select').length,selected+1,'dirty code permits keyboard selection');
 });
-test('a rest column fills once, hover is pure/reused, and commit promotes the exact subdivided candidate SVG',t=>{
+test('a rest column previews at the committed coordinates and reflows only after the accepted score update',t=>{
  const staff=mount(t,{duration:'sixteenth'});staff.root().onPointerMove(staff.event({clientX:220}));staff.frames();
- const shown=staff.preview.querySelector(),count=staff.renders();staff.root().onPointerMove(staff.event({clientX:220}));staff.frames();assert.equal(staff.renders(),count);
+ const shown=staff.nodes().find(node=>node.props?.className==='sheet-editor-ghost'),count=staff.renders();assert.ok(shown);
+ assert.equal(shown.props['data-preview-tick'],units(2));assert.ok(flatten(shown).some(node=>node.props?.transform==='translate(220 140) scale(1)'));
+ staff.root().onPointerMove(staff.event({clientX:220}));staff.frames();assert.equal(staff.renders(),count);
  assert.equal(staff.calls.some(c=>c[0]==='place'),false);tap(staff,220);assert.deepEqual(staff.calls.find(c=>c[0]==='place'),['place',{tick:units(2),pitch:64}]);
  staff.props.events=model.tentativeFill(staff.props.events,{tick:units(2),pitch:64},staff.props,'real');staff.props.revision++;staff.render();
- assert.equal(staff.canvas.querySelector(),shown);assert.equal(staff.renders(),count);assert.ok(shown.notes.some(n=>n.dataset.eventId==='real'));
+ assert.ok(staff.renders()>count);assert.ok(staff.notes.some(n=>n.dataset.eventId==='real'));assert.equal(staff.preview.style.display,'none');
 });
 test('direct rest glyph hits and offbeat touch targets fill the same integer times',t=>{
  const staff=mount(t,{duration:'eighth'});tap(staff,175);tap(staff,220,140,'touch');
@@ -245,10 +299,10 @@ test('zoom cancels held gestures and scheduled previews, then engraves at the ne
  tap(staff);assert.ok(staff.calls.some(c=>c[0]==='place'));
 });
 
-test('zoom and resize invalidate a preview before it can be promoted',t=>{
- const staff=mount(t);staff.root().onPointerMove(staff.event({clientX:175}));staff.frames();const old=staff.preview.querySelector();
+test('zoom and resize clear the ghost before measuring a new placement',t=>{
+ const staff=mount(t);staff.root().onPointerMove(staff.event({clientX:175}));staff.frames();const old=staff.nodes().find(node=>node.props?.className==='sheet-editor-ghost');assert.ok(old);
  staff.props.zoom=2;staff.render();assert.equal(staff.preview.style.display,'none');
- staff.root().onPointerMove(staff.event({clientX:175}));staff.frames();assert.notEqual(staff.preview.querySelector(),old);
+ staff.root().onPointerMove(staff.event({clientX:175}));staff.frames();assert.notEqual(staff.nodes().find(node=>node.props?.className==='sheet-editor-ghost'),old);
  const count=staff.renders();staff.props.zoom=1;staff.render();assert.ok(staff.renders()>count);
 });
 

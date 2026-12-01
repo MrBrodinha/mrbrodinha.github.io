@@ -97,3 +97,26 @@ test('wide keyboards show only the requested C-to-C range', t => {
   assert.equal(view.next, undefined);
   assert.deepEqual(view.keys.map(key => key.props['data-midi']), Array.from({ length: 25 }, (_, index) => 72 + index));
 });
+
+test('the full MIDI keyboard enables every pitch including both endpoints', t => {
+  const render = mount(t, false);
+  const notes = [];
+  const view = render({ onNote: midi => notes.push(midi) });
+  assert.deepEqual(view.keys.map(key => key.props['data-midi']), Array.from({ length: 128 }, (_, index) => index));
+  assert.ok(view.keys.every(key => !key.props.disabled));
+  view.keys[0].props.onClick({ detail: 0 });
+  view.keys.at(-1).props.onClick({ detail: 0 });
+  assert.deepEqual(notes, [0, 127]);
+});
+
+test('phone octave navigation reaches MIDI 0 and the final partial octave through 127', t => {
+  const render = mount(t);
+  let view = render({ highlightedNotes: [0] });
+  assert.equal(view.keys[0].props['data-midi'], 0);
+  assert.equal(view.previous.props.disabled, true);
+  view = render({ highlightedNotes: [127] });
+  assert.equal(view.keys[0].props['data-midi'], 120);
+  assert.equal(view.keys.at(-1).props['data-midi'], 127);
+  assert.equal(view.next.props.disabled, true);
+  assert.ok(view.keys.every(key => !key.props.disabled));
+});

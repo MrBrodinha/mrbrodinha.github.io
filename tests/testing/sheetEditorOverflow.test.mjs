@@ -57,10 +57,10 @@ test('Place duration edits and dot changes grow atomically while retaining the s
 });
 
 test('capacity failure in any part rejects duration growth without partial edits or history',()=>{
- const long=Array.from({length:64},()=>({midi:36,beats:4}));
- let state=importScore([...Array.from({length:42},()=>({midi:60,beats:6})),{midi:67,beats:4}],[{id:'bass',clef:'bass',steps:long}]);
- state=select(state,42);const before=state;state=s.scoreReducer(state,{type:'dot',value:true});assert.equal(state.score,before.score);assert.equal(state.past,before.past);
- assert.equal(state.score.staffs[0].events.length,43);assert.equal(m.totalTicks(events(state)),64*bar);assert.match(state.message,/64/);
+ const long=Array.from({length:m.MAX_EVENTS},()=>({midi:36,beats:4}));
+ let state=importScore([...Array.from({length:(m.MAX_EVENTS*4-4)/6},()=>({midi:60,beats:6})),{midi:67,beats:4}],[{id:'bass',clef:'bass',steps:long}]);
+ state=select(state,events(state).length-1);const before=state;state=s.scoreReducer(state,{type:'dot',value:true});assert.equal(state.score,before.score);assert.equal(state.past,before.past);
+ assert.equal(state.score.staffs[0].events.length,(m.MAX_EVENTS*4-4)/6+1);assert.equal(m.totalTicks(events(state)),m.MAX_EVENTS*bar);assert.match(state.message,new RegExp(String(m.MAX_EVENTS)));
 });
 
 test('duration carry preserves a partial chord-to-note tie and its continuous playback',()=>{
@@ -146,12 +146,12 @@ test('new placement carries protected tuplets as a group but filling a slot keep
 });
 
 test('preview and placement reject shared capacity failure without partial edits or history',()=>{
- const long=Array.from({length:64},()=>({midi:36,beats:4}));
- let state=importScore([...Array.from({length:42},()=>({midi:60,beats:6})),{midi:67,beats:4}],[{id:'bass',clef:'bass',steps:long}]);
+ const long=Array.from({length:m.MAX_EVENTS},()=>({midi:36,beats:4}));
+ let state=importScore([...Array.from({length:(m.MAX_EVENTS*4-4)/6},()=>({midi:60,beats:6})),{midi:67,beats:4}],[{id:'bass',clef:'bass',steps:long}]);
  state=s.scoreReducer(state,{type:'tool',duration:'whole'});
  const tick=m.totalTicks(events(state)), candidate=m.tentativeFill(events(state),{tick,pitch:64},{duration:'whole',accidental:0},'over-limit');
  assert.ok(candidate,'the edited part alone can grow');
  assert.equal(s.scoreWithPartEvents(state.score,'upper',candidate),null,'another part cannot accept the padding');
  const next=s.scoreReducer(state,{type:'part',action:{type:'fill',id:'over-limit',tick,pitch:64}});
- assert.equal(next.score,state.score);assert.equal(next.past,state.past);assert.match(next.message,/64/);
+ assert.equal(next.score,state.score);assert.equal(next.past,state.past);assert.match(next.message,new RegExp(String(m.MAX_EVENTS)));
 });

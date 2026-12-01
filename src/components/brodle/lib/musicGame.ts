@@ -3,26 +3,61 @@ export type WinKind = 'exact';
 export type Attempt = { id?: string; notes: number[]; feedback: Feedback[]; hintsUsed?: number };
 export type NoteNaming = 'letters' | 'solfege';
 export type TripletPosition = 1 | 2 | 3;
-export type MelodyStep = { midi: number | null; length: string; beats: number; rhythm: string; triplet?: TripletPosition; staccato?: boolean; arpeggio?: 'up' | 'down'; tieToNext?: number[] };
+export type SwingPosition = 'long' | 'short';
+export type TupletSpec = { id: string; count: number; inTimeOf: number; index: number };
+export type TempoBeat = { duration: 'sixteenth' | 'eighth' | 'quarter' | 'half' | 'whole'; dotted: boolean };
+export type ScoreClef = 'treble' | 'bass' | 'alto' | 'tenor';
+export const TUPLET_RATIOS: Record<number, number> = { 2:3, 3:2, 4:3, 5:4, 6:4, 7:4, 8:6 };
+export type MelodyStep = { midi: number | null; length: string; beats: number; rhythm: string; triplet?: TripletPosition; tuplet?: TupletSpec; swing?: SwingPosition; staccato?: boolean; arpeggio?: 'up' | 'down'; tieToNext?: number[] };
 
 // Written durations stay unchanged; a triplet takes two thirds of that time.
-// 96 ticks also represent dotted 32nds and tied fragments at triplet bar lines.
-export const RHYTHM_TICKS = 96;
-export const stepTicks = (step: Pick<MelodyStep, 'beats' | 'triplet'>) => Math.round(step.beats * RHYTHM_TICKS * (step.triplet ? 2 / 3 : 1));
-export const stepBeats = (step: Pick<MelodyStep, 'beats' | 'triplet'>) => stepTicks(step) / RHYTHM_TICKS;
-export const melodyBeats = (steps: readonly Pick<MelodyStep, 'beats' | 'triplet'>[]) => steps.reduce((sum, step) => sum + stepTicks(step), 0) / RHYTHM_TICKS;
+// 6720 ticks preserve all Studio tuplets plus small tied notation fragments.
+export const RHYTHM_TICKS = 6720;
+export const MAX_PART_EVENTS = 1024;
+export const swingScale = (position?: SwingPosition) => position === 'long' ? 4 / 3 : position === 'short' ? 2 / 3 : 1;
+// Written timing stays intact. Only complete eighth pairs within a quarter and
+// a measure qualify; callers supply exact timing in their own tick units.
+export function swingPairs(spans: readonly { start: number; end: number; eligible: boolean }[], beat: number, bar: number) {
+  const positions = new Map<number, SwingPosition>();
+  for (let index = 0; index < spans.length - 1; index++) {
+    const first = spans[index], second = spans[index + 1];
+    if (first.eligible && second.eligible && first.end === second.start
+      && first.end - first.start === beat / 2 && second.end - second.start === beat / 2
+      && first.start % beat === 0 && first.start % bar + beat <= bar) {
+      positions.set(index, 'long'); positions.set(index + 1, 'short'); index++;
+    }
+  }
+  return positions;
+}
+export const stepTicks = (step: Pick<MelodyStep, 'beats' | 'triplet' | 'tuplet'>) => Math.round(step.beats * RHYTHM_TICKS * (step.tuplet ? step.tuplet.inTimeOf / step.tuplet.count : step.triplet ? 2 / 3 : 1));
+export const stepBeats = (step: Pick<MelodyStep, 'beats' | 'triplet' | 'tuplet'>) => stepTicks(step) / RHYTHM_TICKS;
+export const melodyBeats = (steps: readonly Pick<MelodyStep, 'beats' | 'triplet' | 'tuplet'>[]) => steps.reduce((sum, step) => sum + stepTicks(step), 0) / RHYTHM_TICKS;
 
-export function validateTriplets(steps: readonly Pick<MelodyStep, 'beats' | 'triplet'>[], complete = false) {
+export function validateTriplets(steps: readonly Pick<MelodyStep, 'beats' | 'triplet' | 'tuplet'>[], complete = false) {
   let expected = 1;
   let duration = 0;
   let elapsed = 0;
+  let group: TupletSpec | undefined;
+  const seen = new Set<string>();
   for (const step of steps) {
+    if (step.tuplet !== undefined) {
+      const t = step.tuplet;
+      if (expected !== 1 && !group) throw new Error('Do not mix tuplet formats within a group.');
+      if (!t || step.triplet !== undefined || typeof t.id !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(t.id)
+        || !Number.isInteger(t.count) || ![2,3,4,5,6,7,8].includes(t.count) || TUPLET_RATIOS[t.count] !== t.inTimeOf || t.index !== expected
+        || ![.25,.5,1,2,4].includes(step.beats) || (group && (t.id !== group.id || t.count !== group.count || t.inTimeOf !== group.inTimeOf || step.beats !== duration))) throw new Error('Use complete matching tuplet groups.');
+      if (expected === 1) { if (seen.has(t.id)) throw new Error('Tuplet IDs must be unique per part.'); seen.add(t.id); group = t; duration = step.beats; }
+      expected = t.index === t.count ? 1 : expected + 1;
+      if (expected === 1) group = undefined;
+      elapsed += stepTicks(step); continue;
+    }
+    if (group) throw new Error('Complete each tuplet group.');
     if (step.triplet === undefined) {
       if (expected !== 1) throw new Error('Complete each triplet with three entries.');
     } else {
       // abcjs supports flags through 64ths. Starting halfway through a 32nd
       // would need unsupported 128th-note ties when a triplet crosses a bar.
-      if (expected === 1 && elapsed % 4 !== 0) throw new Error('Complete the dotted 32nd subdivision before starting a triplet.');
+      if (expected === 1 && elapsed % (RHYTHM_TICKS / 24) !== 0) throw new Error('Complete the dotted 32nd subdivision before starting a triplet.');
       if (![1, 2, 3].includes(step.triplet) || step.triplet !== expected || ![.5, 1].includes(step.beats)
         || (expected !== 1 && step.beats !== duration)) throw new Error('Use three matching eighth or quarter notes/rests per triplet.');
       duration = step.beats;
@@ -33,23 +68,37 @@ export function validateTriplets(steps: readonly Pick<MelodyStep, 'beats' | 'tri
   if (complete && expected !== 1) throw new Error('Complete each triplet with three entries.');
 }
 
-export const PIANO_MIN_MIDI = 31; // G1
-export const PIANO_MAX_MIDI = 103; // G7
+export const PIANO_MIN_MIDI = 0; // C-1
+export const PIANO_MAX_MIDI = 127; // G9
 
 export function challengePianoRange(target: readonly number[]) {
   const lowest = target.length ? Math.min(...target) : PIANO_MIN_MIDI;
   const highest = target.length ? Math.max(...target) : PIANO_MAX_MIDI;
-  // Use the fewest complete C-to-C octaves that contain every target note.
+  // Use complete C-to-C octaves, ending at G9 for the final MIDI octave.
   const minMidi = Math.floor(lowest / 12) * 12;
   return {
     minMidi,
-    maxMidi: Math.max(minMidi + 12, Math.ceil(highest / 12) * 12),
+    maxMidi: Math.min(PIANO_MAX_MIDI, Math.max(minMidi + 12, Math.ceil(highest / 12) * 12)),
   };
 }
 // Quarter-note beats per minute for the challenge melody.
 export const BPM = 180;
 export const TIME_SIGNATURES = ['2/4', '3/4', '4/4', '5/4', '6/4', '7/4', '3/8', '5/8', '6/8', '7/8', '9/8', '12/8', '2/2', '3/2', '4/2', '5/16', '7/16'] as const;
-export type TimeSignature = typeof TIME_SIGNATURES[number];
+export type TimeSignature = `${number}/${1 | 2 | 4 | 8 | 16 | 32}`;
+export function validTimeSignature(value: unknown): value is TimeSignature {
+  const match = typeof value === 'string' && /^([1-9]|[12][0-9]|3[0-2])\/(1|2|4|8|16|32)$/.exec(value);
+  return Boolean(match && Number(match[1]) >= 1 && Number(match[1]) <= 32);
+}
+export const validBpm = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 5 && value <= 2400;
+export const tempoBeatFactor = (beat?: TempoBeat) => ({sixteenth:.25,eighth:.5,quarter:1,half:2,whole:4}[beat?.duration ?? 'quarter']) * (beat?.dotted ? 1.5 : 1);
+export function validTempoBeat(value: unknown): value is TempoBeat {
+  const beat = value as TempoBeat | null;
+  return Boolean(beat && ['sixteenth','eighth','quarter','half','whole'].includes(beat.duration) && typeof beat.dotted === 'boolean');
+}
+export function tempoMark(bpm: number, beat?: TempoBeat) {
+  if (beat) { const unit = abcLength(tempoBeatFactor(beat) / 4); return `${unit === '1' ? '1/1' : unit.startsWith('/') ? '1' + unit : unit}=${bpm / tempoBeatFactor(beat)}`; }
+  return Number.isInteger(bpm) ? `1/4=${bpm}` : `1/32=${bpm * 8}`;
+}
 export const TIME_SIGNATURE: TimeSignature = '4/4';
 
 // Durations and BPM use quarter-note units, regardless of the meter.
@@ -259,20 +308,20 @@ export function toAbc(notes: readonly number[], naming: NoteNaming = 'letters', 
   return notationForGuess(notes, naming, melody, key, timeSignature).abc;
 }
 
-export function notationForGuess(notes: readonly number[], naming: NoteNaming, melody: readonly MelodyStep[], key: MusicalKey, timeSignature: TimeSignature = TIME_SIGNATURE, bpm = BPM) {
+export function notationForGuess(notes: readonly number[], naming: NoteNaming, melody: readonly MelodyStep[], key: MusicalKey, timeSignature: TimeSignature = TIME_SIGNATURE, bpm = BPM, tempoBeat?: TempoBeat) {
   const steps = melodyForGuess(notes, melody);
-  const notation = melodyNotation(steps, naming, key, bpm, timeSignature);
+  const notation = melodyNotation(steps, naming, key, bpm, timeSignature, true, 'treble', tempoBeat);
   const guessPositions = melodyAttackIndices(steps);
   return { ...notation, guessIndices: notation.stepIndices.map((index) => guessPositions[index]) };
 }
 
-export function melodyToAbc(melody: readonly MelodyStep[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature = TIME_SIGNATURE): string {
-  return melodyNotation(melody, naming, key, bpm, timeSignature).abc;
+export function melodyToAbc(melody: readonly MelodyStep[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature = TIME_SIGNATURE, tempoBeat?: TempoBeat): string {
+  return melodyNotation(melody, naming, key, bpm, timeSignature, true, 'treble', tempoBeat).abc;
 }
 
 // Keep the original step/pitch indices when a long note or rest crosses a bar.
 // This maps selection and game feedback onto every fragment of a tied note.
-export function melodyNotation(melody: readonly MelodyStep[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature = TIME_SIGNATURE, showNoteNames = true, clef: 'treble' | 'bass' = 'treble') {
+export function melodyNotation(melody: readonly MelodyStep[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature = TIME_SIGNATURE, showNoteNames = true, clef: ScoreClef = 'treble', tempoBeat?: TempoBeat) {
   const fragments: NotationFragment[] = [];
   const stepIndices: number[] = [];
   const noteIndices: number[] = [];
@@ -284,14 +333,14 @@ export function melodyNotation(melody: readonly MelodyStep[], naming: NoteNaming
     if (fragments.length > groupStart) fragments[groupStart].tupletCount = fragments.length - groupStart;
   };
   melody.forEach((step, stepIndex) => {
-    if (step.triplet === 1) groupStart = fragments.length;
+    if (step.triplet === 1 || step.tuplet?.index === 1) groupStart = fragments.length;
     let remaining = stepTicks(step);
     let first = true;
     while (remaining > 0) {
       const available = Math.min(remaining, barTicks - position);
       // Odd meters can leave durations such as 2.5 beats. Tie together
       // representable note values instead of asking the renderer to draw one.
-      const scale = step.triplet ? 2 / 3 : 1;
+      const scale = step.tuplet ? step.tuplet.inTimeOf / step.tuplet.count : step.triplet ? 2 / 3 : 1;
       const written = [6, 4, 3, 2, 1.5, 1, .75, .5, .375, .25, .1875, .125, .0625, .03125]
         .find((value) => Math.round(value * RHYTHM_TICKS * scale) <= available) ?? available / RHYTHM_TICKS / scale;
       const ticks = Math.round(written * RHYTHM_TICKS * scale);
@@ -302,9 +351,9 @@ export function melodyNotation(melody: readonly MelodyStep[], naming: NoteNaming
       first = false;
       position = (position + ticks) % barTicks;
     }
-    if (step.triplet && (step.triplet === 3 || !melody[stepIndex + 1]?.triplet)) finishGroup();
+    if ((step.triplet && (step.triplet === 3 || !melody[stepIndex + 1]?.triplet)) || (step.tuplet && (step.tuplet.index === step.tuplet.count || melody[stepIndex + 1]?.tuplet?.id !== step.tuplet.id))) finishGroup();
   });
-  return { abc: renderMelodyAbc(fragments, naming, key, bpm, timeSignature, clef), stepIndices, noteIndices };
+  return { abc: renderMelodyAbc(fragments, naming, key, bpm, timeSignature, clef, tempoBeat), stepIndices, noteIndices };
 }
 
 export function abcLength(beats: number): string {
@@ -318,19 +367,19 @@ export function abcLength(beats: number): string {
 
 type NotationFragment = MelodyStep & { pitches?: readonly number[]; tie?: boolean; hideLabel?: boolean; ticks: number; tupletCount?: number };
 
-function renderMelodyAbc(melody: readonly NotationFragment[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature, clef: 'treble' | 'bass' = 'treble'): string {
+function renderMelodyAbc(melody: readonly NotationFragment[], naming: NoteNaming, key: MusicalKey, bpm: number, timeSignature: TimeSignature, clef: ScoreClef = 'treble', tempoBeat?: TempoBeat): string {
   const altered = new Map<string, number>();
   const signature = keyAccidentals(key);
   const tokens: string[] = [];
   let ticksInBar = 0;
   const barBeats = beatsPerBar(timeSignature);
-  melody.forEach(({ midi, pitches, length, ticks, tie, hideLabel, tupletCount, staccato, arpeggio, tieToNext }) => {
+  melody.forEach(({ midi, pitches, length, ticks, tie, hideLabel, tupletCount, tuplet, staccato, arpeggio, tieToNext }) => {
     if (ticksInBar >= Math.round(barBeats * RHYTHM_TICKS)) {
       tokens.push('|');
       altered.clear();
       ticksInBar = 0;
     }
-    if (tupletCount) tokens.push(`(3:2:${tupletCount}`);
+    if (tupletCount) tokens.push(`(${tuplet?.count ?? 3}:${tuplet?.inTimeOf ?? 2}:${tupletCount}`);
     if (midi === null) {
       tokens.push(`z${length}`);
       ticksInBar += ticks;
@@ -355,7 +404,7 @@ function renderMelodyAbc(melody: readonly NotationFragment[], naming: NoteNaming
   });
   // No future durations are visible. An invisible spacer draws an empty staff.
   const music = tokens.length ? tokens.join(' ') : `x${abcLength(barBeats)}`;
-  return `X:1\nM:${timeSignature}\nL:1/4\nQ:1/4=${bpm}\nK:${key} clef=${clef}\n${music} |]\n`;
+  return `X:1\nM:${timeSignature}\nL:1/4\nQ:${tempoMark(bpm, tempoBeat)}\nK:${key} clef=${clef}\n${music} |]\n`;
 }
 
 export function keyboardKeys(minMidi = PIANO_MIN_MIDI, maxMidi = PIANO_MAX_MIDI) {

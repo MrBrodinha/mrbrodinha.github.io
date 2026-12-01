@@ -85,8 +85,14 @@ Brodle migrations to enable cloud Studio saves. The migration adds private, loss
 source documents and optimistic saves to the existing melody library. It does not
 rewrite existing melodies or daily snapshots. Migration `202611250019_brodle_expressions.sql` adds validated staccato, authored
 ties and Victory arpeggios. Game notes remain monophonic and tied continuations
-share one guessed pitch; players never need to reproduce articulation. Unsupported
-meters/tuplets are retained in drafts and explicitly block submission.
+share one guessed pitch; players never need to reproduce articulation.
+After migrations `0020`–`0022`, scores support 1,024 events per staff and the full
+MIDI 0–127 pitch range, including cloud saves, submissions and player progress.
+Migration `0023` adds swing. Apply `202611270024_brodle_studio_parity.sql` after it
+to publish every current Studio musical control: up to four Victory staffs with
+Treble/Bass/Alto/Tenor clefs, tuplets from 2 to 8, independent Game/Victory meters,
+and all tempo beat units, including dotted units. Swing stays in the Tempo window.
+These settings survive account saves, review, publication, previews and playback.
 
 The dark studio layout groups musical icon controls above a
 centered score, with compact zoom and reverb controls beside it. A collapsed
@@ -162,7 +168,7 @@ The endpoint is reachable with score keyboard navigation.
 Only music in the edited staff is displaced. New measures pad every other staff
 with rests while preserving its existing note timing. Notes crossing barlines
 display tied segments but remain one event in code and playback. Tuplets move
-as complete groups into a measure that fits. If any part would exceed 64 events,
+as complete groups into a measure that fits. If any part would exceed 1,024 events,
 the entire edit is rejected; one Undo restores an accepted insertion and all
 of its carried notes and added measures.
 
@@ -206,6 +212,16 @@ invalidated ties are removed with a status message after pitch/duration edits.
 Arpeggio rolls a selected chord up or down without moving later events.
 The Tie toolbar icon curves upward. Arpeggio uses a single vertical wavy line,
 and the Tuplets trigger shows beamed notes with a question mark above them.
+In the **Tempo** window, **Swing eighths** toggles 2:1 long–short playback for complete undotted eighth-note pairs
+on quarter-note beats within a bar. It is independent for Game and Victory,
+applies across the active score's staffs, and applies with BPM and beat unit in
+one Undo step. Cancel or Escape discards the previewed setting. Written eighths
+and total measure time stay intact. Rests swing with their pair; ties, staccato
+and chord arpeggios retain their meaning. Explicit tuplets, dotted values and
+unpaired eighths keep their written timing. The setting is saved in Studio/code
+and follows the melody through cloud saves, publication and guess playback.
+Apply migration `202611270023_brodle_swing.sql` after `0022` before deploying.
+
 **Staccato** has a fixed quarter-note icon with a separate dot below the notehead.
 In Write it sets the next notes' articulation; in Edit it
 toggles the selected note or chord as one undoable change. Rests cannot be marked
@@ -217,6 +233,9 @@ Converting an event to a rest removes its staccato mark, and Undo restores it.
 In Write mode, each newly placed note or chord tone stays selected, including the
 last note of a measure. Clicking existing noteheads does nothing in Write, in both
 Notes and Rests entry. Switch to Edit to select them. Clicking a different pitch in a column still adds a chord tone.
+While aiming, a small note/rest preview follows the existing staff coordinates.
+Staff spacing, row wrapping and the other parts update after placement; hovering
+or holding the mouse down keeps the score layout fixed.
 Up/Down adjusts the most recently placed tone. The note-value toolbar sets the
 next entry. Escape or Left/Right clears the selection; entry stays in Write mode.
 Edit uses the sheet selection, toolbar, piano and keyboard directly; selecting
@@ -256,7 +275,8 @@ selected event's line. The data-only STAVES format includes globals, staff IDs,
 the four supported clefs and written `duration`, `dotted`, `staccato`, `tuplet`, `tieToNext` and `arpeggio`
 fields on event lines. `TIME_SIGNATURE` stores the meter, and `TEMPO_BEAT`
 stores `{ duration: 'quarter', dotted: false }` by default; legacy code without
-`TEMPO_BEAT` retains quarter-note tempo. Exact timing is derived; no rounded recurring beat values
+`TEMPO_BEAT` retains quarter-note tempo. Optional `SWING = true` enables eighth-note
+swing; omitted or false keeps straight playback. Exact timing is derived; no rounded recurring beat values
 are required. Legacy two-clef type declarations and STAVES/MELODY objects with numeric `beats`
 still import; MELODY becomes one treble part. Staff IDs use
 1–80 ASCII letters, digits, underscores, periods, colons or hyphens. Apply code
@@ -264,7 +284,7 @@ replaces the complete score as one undoable change; Reset code to score discards
 the draft. Unapplied code blocks score changes and playback; a score-property dialog
 also blocks code and score mutations until applied or canceled. Code accepts
 literal MIDI/chord pitches and supported written rhythms in equal complete measures in `TIME_SIGNATURE`;
-length and rhythm labels are derived. Limits are four parts, 64 events per part
+length and rhythm labels are derived. Limits are four parts, 1,024 events per part
 including normalized rests, eight pitches per chord and 250,000 code characters.
 Reload restores the latest browser/account draft; Undo history starts fresh.
 It does not read or write Brodle drafts, progress, or cloud melodies.

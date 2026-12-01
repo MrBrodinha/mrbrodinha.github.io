@@ -90,7 +90,7 @@ test('tuplet conflicts, cross-bar spans, caps, unsupported values and stale targ
  const last=events(state).at(-1);assert.equal(tuplet(state,last.id,{duration:'quarter'}).score,original);
  for(const value of [{count:1},{duration:'thirty-second'},{staffId:'missing'},{eventId:'missing'},{id:'bad id'}])assert.equal(tuplet(state,last.id,value).score,original);
  assert.equal(tuplet(state,last.id,{revision:state.revision-1}),state);
- const steps=Array.from({length:64},()=>({midi:null,duration:'quarter'}));
+ const steps=Array.from({length:m.MAX_EVENTS},()=>({midi:null,duration:'quarter'}));
  state=s.scoreReducer(s.emptyScore(),{type:'apply',value:{bpm:120,key:'C',staffs:[{id:'a',clef:'treble',steps}]},seed:'cap'});
  const rejected=tuplet(state,events(state)[0].id);assert.equal(rejected.score,state.score);assert.equal(rejected.past,state.past);
 });

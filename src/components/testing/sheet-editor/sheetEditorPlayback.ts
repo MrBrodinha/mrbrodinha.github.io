@@ -1,12 +1,12 @@
 import {
   eventTones,
-  eventTicks,
   pitchMidi,
   pitchKey,
   timedEvents,
   totalTicks,
   TICKS_PER_BEAT,
   secondsForTicks,
+  swingPairs, swingScale, measureTicks,
 } from './sheetEditorModel';
 import type { TempoBeat } from './sheetEditorRhythm';
 import type { ScoreEvent } from './sheetEditorModel';
@@ -17,7 +17,16 @@ export function performanceTimeline(score: Score): AudioTimeline {
   const totalDuration = seconds(totalTicks(score.staffs[0].events)),
     events: AudioTimeline['events'] = [];
   for (const staff of score.staffs) {
-    const spans = timedEvents(staff.events);
+    const written = timedEvents(staff.events);
+    const positions = score.swing ? swingPairs(written.map(span => ({ ...span,
+      eligible: span.event.duration === 'eighth' && !span.event.dotted && !span.event.tuplet,
+    })), TICKS_PER_BEAT, measureTicks(score.meter)) : new Map();
+    let tick = 0;
+    const spans = written.map((span, index) => {
+      const start = tick;
+      tick += (span.end - span.start) * swingScale(positions.get(index));
+      return { ...span, start, end: tick };
+    });
     const incoming = new Set<string>();
     for (const [index, span] of spans.entries()) {
       const attacks = eventTones(span.event).filter(
@@ -30,7 +39,7 @@ export function performanceTimeline(score: Score): AudioTimeline {
       );
       const spread =
         span.event.arpeggio && ordered.length > 1
-          ? Math.min(0.12, seconds(eventTicks(span.event)) / 3)
+          ? Math.min(0.12, seconds(span.end - span.start) / 3)
           : 0;
       for (const tone of attacks) {
         const time =

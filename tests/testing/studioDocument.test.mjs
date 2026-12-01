@@ -8,6 +8,17 @@ const scoreCode = (steps, options={}) => {
  const score=scoreModel.importScore(scoreModel.initialScore(),{bpm:120,key:'C',staffs:[{id:'staff-1',clef:'treble',steps}],...options},'test');
  assert.ok(score);return scoreCodeSnapshot(score).code;
 };
+test('Studio can submit and restore pitches below G1 and above G7 across the MIDI range', () => {
+ const draft = studio.emptyStudioDraft(); draft.title = 'Full range';
+ delete draft.document.main.notation; delete draft.document.final.notation;
+ draft.document.main.score = scoreCode([0, 24, 104, 127].map(midi => ({ midi, duration: 'quarter' })));
+ draft.document.final.score = scoreCode([{ midi: 0, pitches: [0, 24, 104, 127], duration: 'whole' }]);
+ assert.equal(studio.studioSubmissionIssue(draft), '');
+ const payload = studio.studioPayload(draft);
+ assert.deepEqual(payload.notes.map(note => note.midi), [0, 24, 104, 127]);
+ assert.deepEqual(payload.final_notes[0].pitches, [0, 24, 104, 127]);
+ assert.deepEqual(studio.studioFromRecord(payload), draft);
+});
 export const ready = () => ({...studio.emptyStudioDraft(),title:'A melody',source:'An artist'});
 test('lossless two-score documents retain unapplied drafts, advanced symbols and independent session histories',()=>{
  const draft=ready();delete draft.document.main.notation;draft.document.main.score=scoreCode([{midi:60,duration:'quarter',staccato:true},{midi:null,duration:'half',dotted:true}]);
@@ -18,7 +29,7 @@ test('lossless two-score documents retain unapplied drafts, advanced symbols and
  assert.match(studio.studioSubmissionIssue(saved),/Apply or reset/);assert.deepEqual(studio.studioPayload(saved).studio_document,draft.document);
 });
 test('bounded source restoration rejects damaged or executable content without evaluating it',()=>{
- for(const change of [d=>d.document.version=2,d=>d.title='x'.repeat(161),d=>d.document.main.score='globalThis.executed=true',d=>d.document.final.codeDraft='x'.repeat(100001)]){
+ for(const change of [d=>d.document.version=2,d=>d.title='x'.repeat(161),d=>d.document.main.score='globalThis.executed=true',d=>d.document.final.codeDraft='x'.repeat(250001)]){
   const draft=ready();change(draft);assert.throws(()=>studio.parseStudioDraft(draft));
  }
  assert.equal(globalThis.executed,undefined);
@@ -40,7 +51,6 @@ test('written triplets and dotted tempo units keep performed timing in the game 
 test('unsupported music stays saved but cannot be silently simplified for Brodle',()=>{
  for(const [steps,options,issue] of [
   [[{midi:60,pitches:[60,64],duration:'whole'}],{},/single notes/],
-  [[{midi:24,duration:'whole'}],{},/G1 and G7/],
   [[{midi:60,duration:'whole'}],{staffs:[{id:'a',clef:'treble',steps:[{midi:60,duration:'whole'}]},{id:'b',clef:'bass',steps:[{midi:36,duration:'whole'}]}]},/one staff/],
  ]){
   const draft=ready();delete draft.document.main.notation;draft.document.main.score=scoreCode(steps,options);assert.match(studio.studioSubmissionIssue(draft),issue);const payload=studio.studioPayload(draft);assert.deepEqual(payload.notes,[]);assert.equal(payload.studio_document.main.score,draft.document.main.score);

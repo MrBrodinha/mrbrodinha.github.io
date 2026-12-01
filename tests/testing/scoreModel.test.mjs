@@ -35,7 +35,7 @@ test('group collisions, absolute range and deletion rest-cap failures reject eve
  let state=edit(imported([part('a','treble',[chord([60,61])]),part('b','bass',[{midi:40,beats:4}])]));state=select(state,0);state=select(state,1,0,0,true);
  let next=s.scoreReducer(state,{type:'transpose',delta:1});assert.equal(next.score,state.score);assert.equal(next.past,state.past);
  for(const [n,delta] of [[0,-1],[127,1]]){let state=edit(imported([part('a','treble',[{midi:n,beats:4}]),part('b','bass',[{midi:40,beats:4}])]));state=select(select(state,0),1,0,0,true);next=s.scoreReducer(state,{type:'transpose',delta});assert.equal(next.score,state.score);}
- state=edit(imported([part('a','treble',Array.from({length:64},()=>({midi:60,beats:4}))),part('b','bass',Array.from({length:64},()=>({midi:40,beats:4})))]));state=select(select(state,0),1,0,0,true);next=s.scoreReducer(state,{type:'delete-selection'});assert.equal(next.score,state.score);assert.match(next.message,/64/);
+ state=edit(imported([part('a','treble',Array.from({length:m.MAX_EVENTS},()=>({midi:60,beats:4}))),part('b','bass',Array.from({length:m.MAX_EVENTS},()=>({midi:40,beats:4})))]));state=select(select(state,0),1,0,0,true);next=s.scoreReducer(state,{type:'delete-selection'});assert.equal(next.score,state.score);assert.match(next.message,new RegExp(String(m.MAX_EVENTS)));
 });
 
 test('Shift toggles primary identities, rests and empty selection safely; group deletion preserves common time',()=>{
@@ -55,8 +55,8 @@ test('staff/global operations are complete snapshots; no-op settings, context an
 });
 
 test('adding a staff/measure rejects all parts if any final rest coverage exceeds cap',()=>{
- const state=imported([part('a','treble',Array.from({length:64},()=>({midi:60,beats:4})))]);
- for(const action of [{type:'add-staff',id:'b',clef:'bass'},{type:'add-measure'}]){const next=s.scoreReducer(state,action);assert.equal(next.score,state.score);assert.equal(next.past,state.past);assert.match(next.message,/64/);}
+ const state=imported([part('a','treble',Array.from({length:m.MAX_EVENTS},()=>({midi:60,beats:4})))]);
+ for(const action of [{type:'add-staff',id:'b',clef:'bass'},{type:'add-measure'}]){const next=s.scoreReducer(state,action);assert.equal(next.score,state.score);assert.equal(next.past,state.past);assert.match(next.message,new RegExp(String(m.MAX_EVENTS)));}
 });
 
 test('tempo/keys/clefs preserve music and selection; explicit accidental entry and pitch-caret boundaries are silent model transitions',()=>{
@@ -78,7 +78,7 @@ test('STAVES round trips every key and exact nested source ranges with stable sc
 
 test('modern/legacy reader rejects ambiguous, unsafe, unequal, over-cap and executable documents atomically',()=>{
  const base={staffs:[part('a','treble',[{midi:60,beats:4}])]},valid=source(base);globalThis.scoreSentinel=0;
- const invalid=[valid+';globalThis.scoreSentinel=1',valid+'const MELODY=[]',valid.replace('STAVES=','STAVES=(()=>{globalThis.scoreSentinel=1;return ')+');',valid.replace('"treble"','"perc"'),valid.replace('"a"','"bad id"'),source({staffs:[...base.staffs,...base.staffs]}),source({staffs:Array.from({length:5},(_,i)=>part('p'+i,'bass',[{midi:null,beats:4}]))}),source({staffs:[...base.staffs,part('b','bass',steps(36,null,null,null,36,null,null,null))]}),source({staffs:[part('a','bass',[{midi:60,beats:1}])]}),source({staffs:[part('a','bass',Array.from({length:64},()=>({midi:null,beats:4})))]}),valid.replace('120','401'),valid.replace('BPM=', 'BPM: ScoreStaff[]='),valid.replace('STAVES=', 'STAVES: ScoreStep[]='),valid.replace("KEY='C'","KEY='H'"),valid.replace('"beats":4','"beats":4,"beats":4'),valid.replace('"midi":60','"midi":128'),valid.replace('"midi":60','"midi":null,"pitches":[36,40]'),valid+' '.repeat(250001)];
+ const invalid=[valid+';globalThis.scoreSentinel=1',valid+'const MELODY=[]',valid.replace('STAVES=','STAVES=(()=>{globalThis.scoreSentinel=1;return ')+');',valid.replace('"treble"','"perc"'),valid.replace('"a"','"bad id"'),source({staffs:[...base.staffs,...base.staffs]}),source({staffs:Array.from({length:5},(_,i)=>part('p'+i,'bass',[{midi:null,beats:4}]))}),source({staffs:[...base.staffs,part('b','bass',steps(36,null,null,null,36,null,null,null))]}),source({staffs:[part('a','bass',[{midi:60,beats:1}])]}),source({staffs:[part('a','bass',Array.from({length:m.MAX_EVENTS},()=>({midi:null,beats:4})))]}),valid.replace('120','401'),valid.replace('BPM=', 'BPM: ScoreStaff[]='),valid.replace('STAVES=', 'STAVES: ScoreStep[]='),valid.replace("KEY='C'","KEY='H'"),valid.replace('"beats":4','"beats":4,"beats":4'),valid.replace('"midi":60','"midi":128'),valid.replace('"midi":60','"midi":null,"pitches":[36,40]'),valid+' '.repeat(250001)];
  for(const text of invalid)assert.throws(()=>parseSheetCode(text));assert.equal(globalThis.scoreSentinel,0);delete globalThis.scoreSentinel;
  const legacy=parseSheetCode("const BPM=80;const KEY='Dm';const TIME_SIGNATURE='4/4';const MELODY=[{midi:29,beats:4}];");assert.deepEqual([legacy.bpm,legacy.key,legacy.staffs[0].clef],[80,'Dm','treble']);
 });
