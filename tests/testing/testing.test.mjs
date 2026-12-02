@@ -69,7 +69,7 @@ const navigationUrl = await sourceUrl('src/components/brodle/components/BrodleNa
 const sidebarUrl = await sourceUrl('src/components/brodle/components/BrodleSideMenu.tsx', { './BrodleIcon': stateUrl, './BrodleNavigation': navigationUrl });
 const { default: SiteLayout } = await import(await sourceUrl('src/components/layout/SiteLayout.tsx', {
   './SiteHeader': headerUrl, './SiteFooter': stateUrl, './navigation': await sourceUrl('src/components/layout/navigation.ts'),
-  '../home/homeBackgrounds': moduleUrl("export const HOME_BACKGROUNDS = ['#000'];"), '../brodle/components/BrodleSideMenu': sidebarUrl,
+  '../brodle/components/BrodleSideMenu': sidebarUrl,
 }));
 const { default: App } = await import(await sourceUrl('src/App.tsx', {
   './components/home/Home': stateUrl,

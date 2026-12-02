@@ -44,10 +44,7 @@
   .site-footer { padding: 18px; }
 }
 
-/* One continuous landing-page background, including the shared chrome. */
-.site-layout-home { position: relative; isolation: isolate; overflow: hidden; --site-text: #f4eaf5; --site-muted: #e0d2e5; --site-accent: #ffd1e8; }
+/* One quiet graph surface across the homepage and shared chrome. */
+.site-layout-home { --site-bg: #1c1b20; --site-text: #e4daf6; --site-muted: #bab5c5; --site-accent: #c4b5fd; }
 .site-layout-home .site-header, .site-layout-home .site-footer { background: transparent; border-color: transparent; }
-.site-layout-home .home-page { background: transparent; }
-.site-layout-home .home-page::before { display: none; }
-.site-layout-home::before { content: ''; position: absolute; z-index: -1; pointer-events: none; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(72vw, 860px); aspect-ratio: 1; border: 1px solid #ffffff2e; border-radius: 50%; box-shadow: 0 0 0 14vw #ffffff05; }
-.site-layout-home .account-controls :is(a,button), .site-layout-home .site-github-link { background: #16131f45; border-color: #e4d5ff35; color: #f4eaf5; }
+.site-layout-home .account-controls :is(a,button), .site-layout-home .site-github-link { background: #242229; border-color: #45414f; color: #e4daf6; }
