@@ -76,3 +76,46 @@ test('shared game playback honors expressive durations instead of the default sh
  const f=mount(t),pending=f.audio.playMelody([{midi:60,beats:1,tieToNext:[60]},{midi:60,beats:1},{midi:64,beats:2,staccato:true}],'song',120);
  f.resolve();await pending;assert.deepEqual(f.starts.map(note=>note.note),[60,64]);assert.deepEqual(f.starts.map(note=>note.duration),[1,.5]);
 });
+
+test('score highlights follow the audio clock and distinguish overlapping and repeated pitches',async t=>{
+ const f=mount(t),pending=f.audio.playTimeline({totalDuration:1,events:[
+  {midi:60,time:0,duration:.5},{midi:60,time:.25,duration:.5},{midi:60,time:.5,duration:.5},
+ ],highlights:[{id:'upper-first',time:0,duration:.5},{id:'lower',time:.25,duration:.5},{id:'upper-next',time:.5,duration:.5}]},'score');
+ assert.equal(f.render().activeHighlights.size,0,'sampler loading must not start highlights');
+ f.resolve();await pending;
+ const advance=(time,ms)=>{f.contexts[0].currentTime=time;t.mock.timers.tick(ms);return f.render();};
+ assert.deepEqual([...advance(.04,40).activeHighlights],['upper-first']);
+ assert.deepEqual([...advance(.29,250).activeHighlights],['upper-first','lower']);
+ assert.deepEqual([...advance(.54,250).activeHighlights],['lower','upper-next']);
+ assert.deepEqual([...advance(.79,250).activeHighlights],['upper-next']);
+ const done=advance(1.04,300);assert.equal(done.activeHighlights.size,0);assert.equal(done.playing,null);
+});
+
+test('paused clocks, sampler delays, Stop and replacement playback cannot leave stale score highlights',async t=>{
+ const f=mount(t),timeline={totalDuration:1,events:[{midi:60,time:0,duration:1}],highlights:[{id:'accepted',time:0,duration:1}]};
+ const pending=f.audio.playTimeline(timeline,'score');timeline.highlights[0].id='changed';timeline.highlights[0].time=.5;
+ f.resolve();await pending;
+ t.mock.timers.tick(2000);assert.equal(f.render().activeHighlights.size,0,'paused audio clock cannot advance highlights');
+ f.contexts[0].currentTime=.04;t.mock.timers.tick(60);assert.deepEqual([...f.render().activeHighlights],['accepted']);
+ f.audio.stopAudio();assert.equal(f.render().activeHighlights.size,0);
+ await f.audio.playTimeline({totalDuration:1,events:[{midi:64,time:0,duration:1}],highlights:[{id:'replacement',time:0,duration:1}]},'replacement');
+ f.contexts[0].currentTime=.08;t.mock.timers.tick(40);assert.deepEqual([...f.render().activeHighlights],['replacement']);
+ f.audio.stopAudio();f.contexts[0].currentTime=10;t.mock.timers.tick(10000);assert.equal(f.render().activeHighlights.size,0);
+});
+
+test('malformed score highlight timing is rejected before scheduling audio',async t=>{
+ const f=mount(t);f.resolve();
+ await f.audio.playTimeline({totalDuration:1,events:[{midi:60,time:0,duration:1}],highlights:[{id:'bad',time:.75,duration:.5}]},'invalid');
+ assert.equal(f.starts.length,0);assert.equal(f.render().activeHighlights.size,0);assert.ok(f.render().audioError);
+});
+
+test('playback time comes from the audio clock after readiness and clears on completion and Stop',async t=>{
+ const f=mount(t),getTime=f.audio.getPlaybackTime;
+ const pending=f.audio.playTimeline({totalDuration:1,events:[{midi:60,time:0,duration:1}]},'follow');
+ assert.equal(getTime(),null);f.resolve();await pending;assert.equal(getTime(),0);
+ f.contexts[0].currentTime=.43;assert.ok(Math.abs(getTime()-.4)<1e-10);
+ t.mock.timers.tick(100);assert.ok(Math.abs(getTime()-.4)<1e-10,'wall clock alone does not advance playback position');
+ f.contexts[0].currentTime=1.5;assert.equal(getTime(),1);t.mock.timers.tick(1500);assert.equal(getTime(),null);
+ await f.audio.playTimeline({totalDuration:1,events:[{midi:64,time:0,duration:1}]},'follow');assert.equal(getTime(),0);
+ f.audio.stopAudio();assert.equal(getTime(),null);assert.equal(f.render().getPlaybackTime,getTime);
+});

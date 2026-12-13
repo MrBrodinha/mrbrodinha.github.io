@@ -14,7 +14,7 @@ npm run security:check
 
 Copy `.env.example` to `.env` and set the Supabase URL and publishable key.
 Keep credentials out of version control. The Supabase client and shared account
-provider are required for accounts, cloud melodies, and Red Bull ratings.
+provider are required for accounts, cloud melodies, and energy drink ratings.
 
 ## Project layout
 
@@ -116,7 +116,10 @@ when closed. Brodle's **How to play** tour follows the current exact-note and
 hint rules. The separate hands-on example is removed; old `/brodle/tutorial`
 links now open the game tour.
 
-Five glyph buttons expose sixteenth, eighth, quarter, half and whole values.
+Six numbered glyph buttons expose demisemiquaver (thirty-second), sixteenth,
+eighth, quarter, half and whole values. Press **1–6** to select the matching value
+in Write or change the selected note/rest in Edit. Demisemiquavers use **1**;
+dots remain available for sixteenth notes and longer.
 **Notes / Rests** switches their symbols while preserving duration and entry dots.
 In **Write**, the buttons set the next entry; Rests writes actual silence, carrying
 later music when necessary. In **Edit**, Notes/Rests converts the selected event
@@ -130,14 +133,26 @@ Accidentals expose only **Sharp, Flat, Natural**, with key-signature accidentals
 **Play / Stop, Undo and Reset** share the mode-heading row. **Dotted, Staccato, Tie / Untie,
 Arpeggio and Tuplets** are grouped together beside the three accidental buttons. There is no
 visible accidentals caption or staff-settings gear. **Add staff** is a compact rounded
-button with a staff-and-plus icon centered below the last rendered staff, with extra
-space above to suggest where the next staff will appear, without a
-separate action strip. It opens the same visual clef chooser
+button with a staff-and-plus icon centered in the visible sheet box below the
+scrolling notation. It stays centered when the score extends to the right.
+It opens the same visual clef chooser
 as clicking a staff’s clef; that staff-specific dialog also offers **Remove staff**.
 A single **+ Measure** button
 sits in a reserved space to the right of the final system and appends one bar to every
 staff. It stays vertically centred across all staffs in that system, on desktop and
 mobile, independently of the active staff.
+
+**Staffs** opens a numbered list of parts and clefs. Choose which staffs appear;
+only those staffs play with **Play score**. Hiding a part preserves its notes,
+code and Undo history. Staff numbers stay identifiable when other parts are hidden.
+During score playback, sounding noteheads light up in a distinct color for each
+staff; the matching color dots appear in the Staffs list. Highlights follow the
+audio clock, including rolled chords, swing, ties and staccato, and clear when
+playback stops or finishes. Selection coloring returns after each note releases.
+During playback, the sheet scrolls at a steady speed across the whole line,
+within the start/end scroll limits. Frame updates use the audio clock and continue
+through rests; individual notes, swing and engraving gaps do not change the speed.
+Scrolling stops with playback, while note colors retain exact musical timing.
 
 Click a key signature, tempo marking or time signature to edit it in an
 **Apply / Cancel** dialog. These settings apply to the whole score; clefs are
@@ -234,7 +249,7 @@ In Write mode, each newly placed note or chord tone stays selected, including th
 last note of a measure. Clicking existing noteheads does nothing in Write, in both
 Notes and Rests entry. Switch to Edit to select them. Clicking a different pitch in a column still adds a chord tone.
 While aiming, a small note/rest preview follows the existing staff coordinates.
-Staff spacing, row wrapping and the other parts update after placement; hovering
+Staff spacing, horizontal layout and the other parts update after placement; hovering
 or holding the mouse down keeps the score layout fixed.
 Up/Down adjusts the most recently placed tone. The note-value toolbar sets the
 next entry. Escape or Left/Right clears the selection; entry stays in Write mode.
@@ -255,11 +270,16 @@ restores silence without moving later notes. Group changes are atomic; collision
 or range/cap failures leave every part unchanged. In Edit, the top value buttons change
 the selection instead of the next entry.
 
-The aligned parts wrap into rows, including dense measures on mobile. Zoom −/+,
+The aligned parts stay in one horizontal system, with compact gaps between staffs
+and space for the actual ledger notes. Each measure fits its own notes and rests,
+so short subdivisions in a later passage do not stretch every earlier bar.
+Barlines stay aligned across parts, and empty measures extend the same horizontal
+line. Dense groups, including triplets with accidentals, receive space where
+needed to avoid overlap. Zoom −/+,
 from 75–200%, changes display size without editing music or history; the percentage
-button resets it to 100%. Larger or indivisible dense scores can scroll inside
-the score area while the page retains normal vertical scrolling. Long notes
-crossing a visual continuation are tied without changing musical time. Eighths/sixteenths beam by denominator beat, with three-eighth groups in
+button resets it to 100%. Longer scores extend to the right and scroll horizontally
+inside the score area while the page retains normal vertical scrolling. Long notes
+crossing barlines are tied without changing musical time. Eighths/sixteenths beam by denominator beat, with three-eighth groups in
 6/8, 9/8 and 12/8. Placing a note auditions it; adding a chord tone auditions the
 resulting chord. Accepted pitch arrows also audition the destination at the global
 tempo. Feedback is capped at one beat and half a second; full Play preserves each
@@ -302,7 +322,7 @@ authorization. Keep secrets and private static content out of the published app.
 - [Security review, publication checks, and hosting settings](SECURITY.md)
 - [Shared accounts, Supabase redirects, email confirmation, and SMTP](docs/supabase-auth.md)
 - [Melody Studio, review, scheduling, and past puzzles](docs/brodle-library.md)
-- [Private Red Bull access, ratings, and images](docs/redbull-private.md)
+- [Energy Drink Rater brands, ratings, uploads, and participation limits](docs/redbull-private.md)
 
 `npm run deploy` builds and publishes to the existing GitHub Pages custom domain.
 The build copies `public/CNAME` and `public/.well-known/` automatically and creates

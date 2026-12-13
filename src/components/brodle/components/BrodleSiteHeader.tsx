@@ -16,7 +16,7 @@ export default function BrodleSiteHeader({ menuId, menuOpen, onToggleMenu }: Bro
           </button>
         </div>
         <div className="brodle-site-brand">
-          <Link to="/brodle" aria-label="Brodle home"><span className="brodle-mark"><BrodleIcon name="music" size={25} /></span><span>Brodle</span></Link>
+          <Link to="/brodle" aria-label="Brodle home"><span className="brodle-mark"><img className="brodle-brand-logo" src="/media/brodle/music-notes.png" width={512} height={512} alt="" /></span><span>Brodle</span></Link>
           <p>Find the melody. We’ll take care of the rhythm.</p>
         </div>
         <AccountControls />

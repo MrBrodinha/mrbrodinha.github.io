@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import abcjs from 'abcjs';
+import AbstractEngraver from 'abcjs/src/write/creation/abstract-engraver.js';
+import performLayout from 'abcjs/src/write/layout/layout.js';
 import { createElement } from 'react';
 import { setTimeout } from 'node:timers/promises';
 import { playbackUrl,rhythmUrl,codeUrl as expressionCodeUrl,scoreUrl, musicUrl, flatten, hookHostUrl, modelUrl, moduleUrl, notationUrl, layoutUrl, sourceUrl, model } from './sheetEditorModules.mjs';
@@ -36,14 +38,16 @@ function mount(t, changes = {}, fragments = [], options = {}) {
   host.reset();
   const calls = [];
   let inverse = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-  let valid = options.ready!==false, renders = 0, disconnected = 0, resize, nextFrame = 0, engravingOptions;
+  let valid = options.ready!==false, renders = 0, disconnected = 0, resize, nextFrame = 0, engravingOptions, engravingAbc;
   const frames = new Map();
+  let frameTime = 0;
   const canvas = element(), preview = element(), surface = element();
   const viewport = Object.assign(element(), { clientWidth: options.width ?? 600, scrollLeft: 0, focus: () => calls.push(['focus']) });
+  Object.defineProperty(viewport,'scrollWidth',{get:()=>Math.max(viewport.clientWidth,Number.parseFloat(surface.style.width)||0)});
   const listeners = new Map();
   const globals = {
     document: { createElementNS: () => element() },
-    window: { addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name) },
+    window: { matchMedia:()=>({matches:Boolean(options.reducedMotion)}), addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name) },
     ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} disconnect() { disconnected++; } },
     requestAnimationFrame: fn => { frames.set(++nextFrame, fn); return nextFrame; },
     cancelAnimationFrame: id => frames.delete(id),
@@ -52,27 +56,49 @@ function mount(t, changes = {}, fragments = [], options = {}) {
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value });
   renderer.render = (target, abc, config) => {
     engravingOptions=config;
+    engravingAbc=abc;
     renders++;
     target.style.position = 'relative'; // abcjs responsive-container behavior
-    const voices=abcjs.parseOnly(abc)[0].lines.filter(line=>line.staff).flatMap(line=>line.staff.map(staff=>staff.voices.flat()));
+    const parsedTune=abcjs.parseOnly(abc)[0];config.afterParsing?.(parsedTune);
+    const voices=parsedTune.lines.filter(line=>line.staff).flatMap(line=>line.staff.map(staff=>staff.voices.flat()));
+    const rowGap=options.rowGap??260;
     const parsed=voices.flatMap((voice,row)=>voice.filter(note=>note.el_type==='note'&&(!note.rest||!['spacer','invisible'].includes(note.rest.type))).map(note=>({...note,row})));
+    // Exercise production engraving options with abcjs's real layout algorithms.
+    const gridBounds=[],gridBars=[],engravedNotes=[];
+    if(options.grid){
+      const text={updateFonts(){},baselineToCenter(){return 0;},calc(){return {width:8,height:12};},attr(){return {};}};
+      const engraver=new AbstractEngraver(text,0,{});engraver.setStemHeight(36);
+      parsedTune.lines.filter(line=>line.staff).forEach(line=>{line.staffGroup=engraver.createABCLine(line.staff,null,0);});
+      performLayout({padding:{left:config.paddingleft,right:config.paddingright},minPadding:config.minPadding??2,
+        spacing:{systemStaffSeparation:64,staffTopMargin:10,vocal:10}},parsedTune,config.staffwidth,30,false,config.timeBasedLayout);
+      parsedTune.lines.filter(line=>line.staffGroup).flatMap(line=>line.staffGroup.voices).forEach((voice,row)=>{
+        for(const note of voice.children){
+          if(note.type==='note'||note.type==='rest'){
+            gridBounds.push([note.x+note.extraw,note.x+note.w]);engravedNotes.push(note);
+          }
+          if(note.type==='bar')gridBars.push(element({left:note.x,right:note.x+3,top:100+row*rowGap,bottom:140+row*rowGap}));
+        }
+      });
+    }
     const count=parsed.length;
     const notes=Array.from({length:count},(_,i)=>{
       const row=parsed[i].row,local=parsed.slice(0,i).filter(note=>note.row===row).length,n=parsed.filter(note=>note.row===row).length;
-      const gap=Math.min(90,365/Math.max(1,n-1));
-      const [left,right]=target===canvas&&fragments[i]?fragments[i]:[170+local*gap,180+local*gap];
-      const node=element({left,right,top:110+row*260,bottom:145+row*260});
+      const gap=Math.max(24,Math.min(90,365/Math.max(1,n-1)));
+      const [left,right]=target===canvas&&fragments[i]?fragments[i]:options.grid?gridBounds[i]:[170+local*gap,180+local*gap];
+      const node=element({left,right,top:110+row*rowGap,bottom:145+row*rowGap});
       node.heads=(parsed[i].pitches??[]).map(()=>element());node.querySelectorAll=selector=>selector==='.abcjs-notehead'?node.heads:[];return node;
     });
-    const rows=voices.map((_,row)=>({querySelectorAll:()=>[100,110,120,130,140].map(y=>element({left:20,right:600,top:y+row*260-.2,bottom:y+row*260+.2}))}));
-    const headers=voices.map((_,row)=>element({left:25,right:80,top:95+row*260,bottom:145+row*260}));
-    const markingNodes=options.markings ? ['clef','key-signature','time-signature','tempo'].flatMap((kind,index)=>voices.map((_,row)=>{const node=element({left:65+index*20,right:80+index*20,top:100+row*260,bottom:140+row*260});node.matches=selector=>selector===`g.abcjs-${kind}`;if(options.brokenMarkings)node.getBBox=()=>{throw new Error('Missing marking transform');};return node;})) : [];
+    const rowRight=row=>Math.max(600,...notes.filter((_,i)=>parsed[i].row===row).map(note=>note.getBBox().x+note.getBBox().width+40));
+    const rows=voices.map((_,row)=>({querySelectorAll:()=>[100,110,120,130,140].map(y=>element({left:20,right:rowRight(row),top:y+row*rowGap-.2,bottom:y+row*rowGap+.2}))}));
+    const headers=voices.map((_,row)=>element({left:25,right:80,top:95+row*rowGap,bottom:145+row*rowGap}));
+    const markingNodes=options.markings ? ['clef','key-signature','time-signature','tempo'].flatMap((kind,index)=>voices.map((_,row)=>{const node=element({left:65+index*20,right:80+index*20,top:100+row*rowGap,bottom:140+row*rowGap});node.matches=selector=>selector===`g.abcjs-${kind}`;if(options.brokenMarkings)node.getBBox=()=>{throw new Error('Missing marking transform');};return node;})) : [];
     const svg=Object.assign(element(),{
-      isSvg:true,notes,viewBox:{baseVal:{x:0,y:0,width:options.markings?Number.parseFloat(target.style.width):640,height:voices.length*260}},getScreenCTM:()=>({inverse:()=>inverse}),
-      querySelectorAll:selector=>options.markings&&['g.abcjs-clef','g.abcjs-key-signature','g.abcjs-time-signature','g.abcjs-tempo'].includes(selector)?markingNodes.filter(node=>node.matches(selector)):selector==='g.abcjs-staff'?valid?rows:[]:selector==='g.abcjs-staff-extra'?headers:selector==='.sheet-editor-tone-selection'?svg.children.filter(n=>n.attributes?.class==='sheet-editor-tone-selection'):selector==='g.abcjs-bar'?voices.map((_,row)=>element({left:550,right:553,top:100+row*260,bottom:140+row*260})):notes,
+      isSvg:true,notes,viewBox:{baseVal:{x:0,y:0,width:options.markings?Number.parseFloat(target.style.width):640,height:voices.length*rowGap}},getScreenCTM:()=>({inverse:()=>inverse}),
+      setAttribute(name,value){this.attributes[name]=value;if(name==='viewBox'){const [x,y,width,height]=value.split(/\s+/).map(Number);Object.assign(this.viewBox.baseVal,{x,y,width,height});}},
+      querySelectorAll:selector=>options.markings&&['g.abcjs-clef','g.abcjs-key-signature','g.abcjs-time-signature','g.abcjs-tempo'].includes(selector)?markingNodes.filter(node=>node.matches(selector)):selector==='g.abcjs-staff'?valid?rows:[]:selector==='g.abcjs-staff-extra'?headers:selector==='.sheet-editor-tone-selection'?svg.children.filter(n=>n.attributes?.class==='sheet-editor-tone-selection'):selector==='g.abcjs-bar'?options.grid?gridBars:voices.map((_,row)=>element({left:550,right:553,top:100+row*rowGap,bottom:140+row*rowGap})):notes,
     });
     target.replaceChildren(svg);
-    return [{getSelectableArray:()=>notes.map((note,i)=>({svgEl:note,absEl:{notePositions:(parsed[i].pitches??[]).map((pitch,j)=>({x:(note.getBBox().x+note.getBBox().width/2)+(j&&pitch.pitch===parsed[i].pitches[j-1].pitch+1?8:0),y:150+parsed[i].row*260-(pitch.verticalPos??pitch.pitch)*5}))}}))}];
+    return [{getSelectableArray:()=>notes.map((note,i)=>({svgEl:note,absEl:{notePositions:(parsed[i].pitches??[]).map((pitch,j)=>({x:options.grid?engravedNotes[i].heads[j].x+engravedNotes[i].heads[j].w/2:(note.getBBox().x+note.getBBox().width/2)+(j&&pitch.pitch===parsed[i].pitches[j-1].pitch+1?8:0),y:150+parsed[i].row*rowGap-(pitch.verticalPos??pitch.pitch)*5}))}}))}];
   };
   t.after(() => { host.reset();failScreenRects=false; for (const [name, descriptor] of originals) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; } });
   const props = {
@@ -99,8 +125,8 @@ function mount(t, changes = {}, fragments = [], options = {}) {
   render();
   const event = (changes = {}) => ({ clientX: 200, clientY: 140, button: 0, isPrimary: true, pointerId: 1, pointerType: 'mouse', currentTarget: viewport, target: element(), ...changes });
   return { calls, props, event, render, root: () => root.props, nodes: () => nodes, get notes(){return canvas.querySelector().notes;}, viewport, canvas, preview, surface, listeners,
-    renders: () => renders, disconnected: () => disconnected, engravingOptions: () => engravingOptions,
-    frames:()=> {const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn());if(host.dirty)render();},
+    renders: () => renders, disconnected: () => disconnected, engravingOptions: () => engravingOptions, engravingAbc: () => engravingAbc,
+    frames:(timestamp=frameTime+16.67)=> {frameTime=timestamp;const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn(timestamp));if(host.dirty)render();},
     inverse: matrix => { inverse = matrix; }, valid: value => { valid = value; }, resize: () => resize(),
   };
 }
@@ -164,13 +190,26 @@ test('rest entry and adding a chord tone show only the entry symbol at the exist
  assert.ok(flatten(ghost).some(node=>node.props?.transform==='translate(175 130) scale(1)'));
  assert.equal(staff.renders(),renders);tap(staff,175,130);assert.equal(staff.calls.filter(call=>call[0]==='add-tone').length,1);
 });
-test('later systems use local targets and cancel held gestures on layout-only changes',t=>{
+test('later measures use horizontal targets and cancel held gestures on layout-only changes',t=>{
  let state=model.emptyEditor();for(let i=0;i<4;i++)state=model.editorReducer(state,{type:'add-measure'});
  const staff=mount(t,{events:state.events});const guides=staff.nodes().filter(n=>n.props?.['data-tick']!==undefined);
- assert.ok(guides.some(n=>n.props['data-row']>0));
- const guide=guides.find(n=>n.props['data-row']===1),tick=guide.props['data-tick'],x=flatten(guide).find(n=>n.type==='line').props.x1;
- tap(staff,x,140+260);assert.deepEqual(staff.calls.find(c=>c[0]==='place'),['place',{tick,pitch:64}]);
- const e=staff.event({clientX:x,clientY:400});staff.root().onPointerDown(e);staff.viewport.clientWidth=580;staff.resize();staff.root().onPointerUp(e);
+ assert.ok(guides.every(n=>n.props['data-row']===0));
+ const guide=guides.find(n=>n.props['data-tick']===units(32)),tick=guide.props['data-tick'],x=flatten(guide).find(n=>n.type==='line').props.x1;
+ assert.ok(Number.parseFloat(staff.surface.style.width)>staff.viewport.clientWidth);
+ tap(staff,x,140);assert.deepEqual(staff.calls.find(c=>c[0]==='place'),['place',{tick,pitch:64}]);
+ const e=staff.event({clientX:x,clientY:140});staff.root().onPointerDown(e);staff.viewport.clientWidth=580;staff.resize();staff.root().onPointerUp(e);
+ assert.equal(staff.calls.filter(c=>c[0]==='place').length,1);
+});
+test('horizontal scrolling preserves the time and pitch under a click and cancels held gestures',t=>{
+ const events=Array.from({length:48},(_,i)=>({id:'rest-'+i,midi:null,duration:'quarter'}));
+ const staff=mount(t,{events},[],{width:375});
+ const guide=staff.nodes().find(n=>n.props?.['data-tick']===units(80));
+ const x=flatten(guide).find(n=>n.type==='line').props.x1,offset=x-200;
+ staff.viewport.scrollLeft=offset;staff.root().onScroll();
+ staff.inverse({a:1,b:0,c:0,d:1,e:offset,f:0});
+ tap(staff,200,140,'touch');assert.deepEqual(staff.calls.filter(c=>c[0]==='place'),[['place',{tick:units(80),pitch:64}]]);
+ const held=staff.event({clientX:200,clientY:140});staff.root().onPointerDown(held);
+ staff.viewport.scrollLeft+=30;staff.root().onScroll();staff.root().onPointerUp(held);
  assert.equal(staff.calls.filter(c=>c[0]==='place').length,1);
 });
 test('a pointer gesture after keyboard preview still clears its preview on page scroll',t=>{
@@ -324,7 +363,7 @@ test('notation fallbacks remain native and mobile measure controls reserve a cen
   const staff=mount(t,{zoom,onProperty(){},onAddMeasure(){}},[],{width:375});
   const buttons=staff.nodes().filter(node=>node.type==='button'),add=buttons.find(node=>node.props.className==='score-add-measure');
   assert.ok(add);assert.equal(add.props.style.transform,'translateY(-50%)');assert.equal(add.props.style.top,finalSystemCenter(staff));
-  assert.equal(staff.engravingOptions().paddingright*zoom,128);
+  assert.equal(staff.engravingOptions().paddingright*zoom,72);
   assert.ok(add.props.style.left>Math.max(...staff.notes.map(note=>note.getBBox().x+note.getBBox().width))*zoom);
   const fallbacks=buttons.filter(node=>node.props['aria-label']?.startsWith('Change '));assert.ok(fallbacks.some(node=>node.props['aria-label'].includes('key signature, currently C')));assert.ok(fallbacks.some(node=>node.props['aria-label'].includes('time signature')));
   assert.equal(staff.calls.some(call=>call[0]==='place'),false);
@@ -347,12 +386,61 @@ test('unmeasurable marking transforms use labeled fallbacks without guessing tar
  staff.root().onFocus({target:{tagName:'BUTTON'},currentTarget:staff.viewport});staff.frames();assert.notEqual(staff.preview.style.display,'block');
 });
 
-test('wrapped occurrences keep their logical staff ID and only the final occurrence has a Measure action', t => {
+test('long scores keep one system and one trailing Measure action', t => {
  const events=Array.from({length:20},(_,i)=>({id:'rest-'+i,midi:null,duration:'quarter'})),properties=[];
  const staff=mount(t,{events,onProperty:(...args)=>properties.push(args),onAddMeasure(){}},[],{width:600,markings:true});
- const settings=staff.nodes().filter(node=>node.props?.['data-property']==='clef');assert.ok(settings.length>1);
+ const settings=staff.nodes().filter(node=>node.props?.['data-property']==='clef');assert.equal(settings.length,1);
+ assert.equal(new Set(staff.notes.map(note=>note.getBBox().y)).size,1);
  for(const button of settings){button.props.onClick({currentTarget:{}});assert.equal(properties.at(-1)[1],'staff-1');}
  const add=staff.nodes().filter(node=>node.props?.className==='score-add-measure');assert.equal(add.length,1);assert.ok(add[0].props.style.top>=settings.at(-1).props.style.top);
+});
+
+test('measures adapt to their contents with readable spacing and appended silence extends the sheet',t=>{
+ const events=[
+  ...Array.from({length:8},(_,i)=>({id:'short-'+i,midi:60,duration:'eighth'})),
+  ...Array.from({length:8},(_,i)=>({id:'empty-'+i,midi:null,duration:'quarter'})),
+ ];
+ const staff=mount(t,{events,onAddMeasure(){}},[],{width:375,grid:true});
+ const first=staff.notes[0].getBBox().x,second=staff.notes[8].getBBox().x,third=staff.notes[12].getBBox().x;
+ assert.ok(second>first&&third>second,'all measures advance along the same line');
+ const initialWidth=Number.parseFloat(staff.surface.style.width),initialMeasure=second-first;
+ const emptyMeasure=third-second;
+ assert.ok(emptyMeasure>=150&&emptyMeasure<300,`four beats need readable spacing: ${emptyMeasure}`);
+ assert.ok(initialMeasure>emptyMeasure&&initialMeasure<400,`eight notes get more room than four rests: ${initialMeasure}`);
+ staff.props.events=[...events,...Array.from({length:80},(_,i)=>({id:'extra-'+i,midi:null,duration:'quarter'}))];staff.props.revision++;staff.render();
+ assert.equal(new Set(staff.notes.map(note=>note.getBBox().y)).size,1);
+ assert.ok(Number.parseFloat(staff.surface.style.width)>initialWidth+800,'empty measures extend the horizontal canvas');
+ assert.ok(Math.abs(staff.notes[8].getBBox().x-staff.notes[0].getBBox().x-initialMeasure)<1,'appending measures must preserve existing spacing');
+});
+
+test('a later dense passage does not inflate earlier measures and all four parts keep aligned barlines',t=>{
+ const melody=model.editorReducer(model.emptyEditor(),{type:'replace-score',seed:'compact-bars',steps:[
+  ...Array.from({length:8},(_,index)=>({midi:60+index%5,duration:'eighth'})),
+  ...Array.from({length:32},(_,index)=>({midi:60+index%5,duration:'thirty-second'})),
+ ]}).events;
+ const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:[
+  {id:'upper',clef:'treble',events:melody},
+  ...['lower','third','fourth'].map(id=>({id,clef:'bass',events:Array.from({length:8},(_,index)=>({id:id+index,midi:null,duration:'quarter'}))})),
+ ]};
+ const staff=mount(t,{score,events:melody},[],{width:1280,grid:true});
+ const upper=staff.notes.filter(note=>note.dataset.staffId==='upper');
+ const originalWidth=upper[8].getBBox().x-upper[0].getBBox().x;
+ const ordinary=melody.slice(0,8).map((event,index)=>({...event,id:'ordinary-'+index}));
+ staff.props.score={...score,staffs:[{...score.staffs[0],events:[...melody.slice(0,8),...ordinary]},...score.staffs.slice(1)]};staff.props.revision++;staff.render();
+ const updated=staff.notes.filter(note=>note.dataset.staffId==='upper');
+ assert.ok(Math.abs(updated[8].getBBox().x-updated[0].getBBox().x-originalWidth)<1,'short notes in a later bar must not change earlier spacing');
+ const bars=staff.canvas.querySelector().querySelectorAll('g.abcjs-bar');assert.equal(bars.length,8);
+ for(let row=1;row<4;row++)for(let index=0;index<2;index++)assert.ok(Math.abs(bars[row*2+index].getBBox().x-bars[index].getBBox().x)<1e-8);
+});
+
+test('staff identification remains stable when earlier staffs are hidden and spacing is reduced',t=>{
+ const events=model.initialEvents(),score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:[{id:'lower',clef:'bass',events}]};
+ const staff=mount(t,{score,staffNumbers:{lower:3},onProperty(){}},[],{markings:true});
+ const clef=staff.nodes().find(node=>node.props?.['data-property']==='clef');
+ assert.match(clef.props['aria-label'],/staff 3/);
+ const parsed=abcjs.parseOnly(staff.engravingAbc())[0];
+ assert.equal(parsed.lines.find(line=>line.staff).staff[0].title[0],'Staff 3');
+ assert.ok(Number(staff.engravingAbc().match(/%%staffsep (\d+)/)[1])<70);
 });
 
 test('Edit rest hover, click and Enter only select; they never preview or apply a tuplet',t=>{
@@ -373,10 +461,28 @@ test('Alto and Tenor pointer entry project the correct bottom staff pitch',t=>{
  }
 });
 
-test('Edit selection resolves wrapped and display-split rests without mutating their rhythm',t=>{
+test('compact staff gaps target the nearest staff where ledger-entry ranges overlap',t=>{
+ const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:[
+  {id:'upper',clef:'bass',events:model.initialEvents()},
+  {id:'lower',clef:'treble',events:model.initialEvents().map(event=>({...event,id:'lower-'+event.id}))},
+ ]};
+ const staff=mount(t,{score},[],{rowGap:120});
+ tap(staff,175,190);assert.deepEqual(staff.calls.find(call=>call[0]==='place'),['place',{tick:0,pitch:88,staffId:'lower'}]);
+});
+
+test('a ledger note on a lower compact staff remains selectable inside the upper entry range',t=>{
+ const selected=[],score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:[
+  {id:'upper',clef:'treble',events:model.initialEvents()},
+  {id:'lower',clef:'bass',events:[{id:'high-note',midi:72,duration:'whole'}]},
+ ]};
+ const staff=mount(t,{score,mode:'edit',onSelect:(...args)=>selected.push(args)},[],{rowGap:120});
+ tap(staff,175,175);assert.equal(selected.length,1);assert.equal(selected[0][0],'high-note');assert.equal(selected[0][2],'lower');
+});
+
+test('Edit selection resolves later and display-split rests on one line without mutating their rhythm',t=>{
  const events=Array.from({length:20},(_,i)=>({id:'rest-'+i,midi:null,duration:'quarter'})),applied=[];
  const staff=mount(t,{mode:'edit',events,onSelect:(eventId,_toneId,staffId)=>applied.push([staffId,eventId])},[],{width:600,markings:true});
- const wrapped=staff.notes.find(note=>note.getBBox().y>=370);assert.ok(wrapped);tap(staff,wrapped.getBBox().x+5,wrapped.getBBox().y+5);assert.deepEqual(applied.at(-1),[undefined,wrapped.dataset.eventId]);assert.notEqual(applied.at(-1)[1],'rest-0');
+ const later=staff.notes.at(-1);tap(staff,later.getBBox().x+5,later.getBBox().y+5);assert.deepEqual(applied.at(-1),[undefined,later.dataset.eventId]);assert.notEqual(applied.at(-1)[1],'rest-0');
  const score={meter:{numerator:3,denominator:4},tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:[{id:'staff-1',clef:'alto',events:[{id:'long-rest',midi:null,duration:'whole',authored:true},{id:'pad-1',midi:null,duration:'quarter'},{id:'pad-2',midi:null,duration:'quarter'}]}]},split=[];
  const other=mount(t,{mode:'edit',score,events:score.staffs[0].events,onSelect:(eventId,_toneId,staffId)=>split.push([staffId,eventId])});
  const fragments=other.notes.filter(note=>note.dataset.eventId==='long-rest');assert.ok(fragments.length>1);const fragment=fragments[1];tap(other,fragment.getBBox().x+5,fragment.getBBox().y+5);assert.deepEqual(split.at(-1),['staff-1','long-rest']);
@@ -388,35 +494,35 @@ test('one shared Measure action is vertically centered across the final system s
  const buttons=staff.nodes().filter(node=>node.props?.className==='score-add-measure');assert.equal(buttons.length,1);assert.equal(buttons[0].props.style.top,250);assert.equal(buttons[0].props.style.transform,'translateY(-50%)');
 });
 
-test('Staff stays below the last staff while Measure stays centered across the group at every zoom',t=>{
+test('Add staff stays outside the scrolling canvas while Measure stays centered across the group at every zoom',t=>{
  for(const width of [375,1280])for(const zoom of [.75,1,1.5,2]){
   const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:['treble','bass','alto','tenor'].map((clef,index)=>({id:'staff-'+index,clef,events:model.initialEvents().map(event=>({...event,id:`${index}-${event.id}`}))}))};
   const widget=createElement('button',{'data-add-staff':true},'+ Staff');
   const staff=mount(t,{score,zoom,onProperty(){},onAddMeasure(){},staffActions:widget},[],{width,markings:true});
   const actions=staff.nodes().find(node=>node.props?.className==='score-inline-staff-actions'),measures=staff.nodes().filter(node=>node.props?.className==='score-add-measure');
-  assert.ok(actions);assert.equal(measures.length,1);assert.ok(actions.props.style.top>920*zoom);assert.ok(flatten(actions).some(node=>node.props?.['data-add-staff']));
-  assert.equal(actions.props.style.left,341*zoom);assert.equal(actions.props.style.transform,'translateX(-50%)');
-  const notationBottom=Math.max(...staff.notes.map(note=>note.getBBox().y+note.getBBox().height))*zoom;
-  assert.ok(actions.props.style.top>=notationBottom+48,'reserve a clear gap above Add staff');
+  assert.ok(actions);assert.equal(measures.length,1);assert.ok(flatten(actions).some(node=>node.props?.['data-add-staff']));
+  assert.equal(actions.props.style,undefined,'centering follows the visible box rather than score coordinates');
+  assert.equal(flatten(staff.nodes().find(node=>node.props?.className==='sheet-editor-scroll')).includes(actions),false);
   assert.equal(measures[0].props.style.top,finalSystemCenter(staff));assert.equal(measures[0].props.style.transform,'translateY(-50%)');
-  assert.ok(actions.props.style.top>measures[0].props.style.top+22);
  }
 });
 
-test('adding or removing staffs and wrapping preserves one measure button at the center of the final system',t=>{
+test('long scores stay in one horizontal system at every width, zoom and staff count',t=>{
  for(const width of [320,1280])for(const zoom of [.75,1,2]){
   const partCount=4;
-  const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:Array.from({length:partCount},(_,index)=>({id:'staff-'+index,clef:index?'bass':'treble',events:Array.from({length:48},(_,i)=>({id:`rest-${index}-${i}`,midi:null,duration:'quarter'}))}))};
+  const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:Array.from({length:partCount},(_,index)=>({id:'staff-'+index,clef:index?'bass':'treble',events:Array.from({length:96},(_,i)=>({id:`rest-${index}-${i}`,midi:null,duration:'quarter'}))}))};
   const staff=mount(t,{score,events:score.staffs[0].events,zoom,onProperty(){},onAddMeasure(){}},[],{width,markings:true});
   for(const count of [4,3,2,1,2,3,4]){
    staff.props.score={...score,staffs:score.staffs.slice(0,count)};staff.props.revision++;staff.render();
    const buttons=staff.nodes().filter(node=>node.props?.className==='score-add-measure');assert.equal(buttons.length,1);
    const rowCount=new Set(staff.notes.map(note=>note.getBBox().y)).size;
-   assert.ok(rowCount>count,'score should wrap into multiple systems');
+   assert.equal(rowCount,count,'each part must stay on one line');
+   assert.ok(Number.parseFloat(staff.surface.style.width)>width,'long scores must extend beyond the viewport');
+   assert.ok(buttons[0].props.style.left>Math.max(...staff.notes.map(note=>note.getBBox().x+note.getBBox().width))*zoom);
    assert.equal(buttons[0].props.style.top,finalSystemCenter(staff,count));
    assert.equal(buttons[0].props.style.transform,'translateY(-50%)');
-   assert.equal(staff.engravingOptions().paddingright*zoom,128);
-   assert.ok(buttons[0].props.style.left+108<=Number.parseFloat(staff.canvas.style.width));
+   assert.equal(staff.engravingOptions().paddingright*zoom,72);
+   assert.ok(buttons[0].props.style.left+44<=Number.parseFloat(staff.canvas.style.width));
   }
  }
 });
@@ -434,4 +540,51 @@ test('R17 selected rests are highlighted on their own staff and clear with selec
  assert.equal(selected().length,1);assert.equal(selected()[0].dataset.staffId,'lower');
  staff.props.activeStaffId='upper';staff.props.events=score.staffs[0].events;staff.render();assert.equal(selected().length,1);assert.equal(selected()[0].dataset.staffId,'upper');
  staff.props.selectedId=null;staff.render();assert.equal(selected().length,0);assert.equal(staff.calls.some(call=>['place','add-tone'].includes(call[0])),false);
+});
+
+test('playback colors target exact noteheads per staff, preserve selection and update without re-engraving',t=>{
+ const score={meter:model.DEFAULT_METER,tempoBeat:model.DEFAULT_TEMPO_BEAT,bpm:120,key:'C',staffs:['upper','lower'].map(id=>({id,clef:id==='upper'?'treble':'bass',events:[
+  {id:'first',midi:60,duration:'quarter'},{id:'next',midi:60,duration:'quarter'},{id:'silence',midi:null,duration:'half'},
+ ]}))};
+ const ref=(staffId,eventId)=>({staffId,eventId,toneId:model.eventTones(score.staffs[0].events.find(event=>event.id===eventId))[0].id});
+ const key=(staffId,eventId)=>JSON.stringify(Object.values(ref(staffId,eventId)));
+ const staff=mount(t,{score,staffNumbers:{upper:1,lower:4},selection:[ref('upper','first')],playingNotes:new Set([key('upper','first'),key('lower','first')])});
+ const active=()=>staff.notes.flatMap(note=>note.heads.filter(head=>head.classes.has('sheet-editor-note-playing')).map(head=>[note.dataset.staffId,note.dataset.eventId,head.dataset.playbackStaff]));
+ assert.deepEqual(active(),[['upper','first','1'],['lower','first','4']]);
+ const selected=()=>staff.notes.find(note=>note.dataset.staffId==='upper'&&note.dataset.eventId==='first').heads[0].classes.has('sheet-editor-note-selected');
+ assert.equal(selected(),true);const count=staff.renders();
+ staff.props.playingNotes=new Set([key('upper','next')]);staff.render();assert.equal(staff.renders(),count);assert.deepEqual(active(),[['upper','next','1']]);
+ staff.props.zoom=1.25;staff.render();assert.deepEqual(active(),[['upper','next','1']]);
+ staff.props.playingNotes=undefined;staff.render();assert.deepEqual(active(),[]);assert.equal(selected(),true);assert.equal(staff.props.score,score);
+});
+
+test('playback scrolls at a constant rate, clamps edges and cancels following on Stop',t=>{
+ let time=null;
+ const events=Array.from({length:48},(_,index)=>({id:'follow-'+index,midi:index===0?60:null,duration:'quarter'}));
+ const staff=mount(t,{events,getPlaybackTime:()=>time},[],{width:375,grid:true});
+ staff.frames();assert.equal(staff.viewport.scrollLeft,0,'loading does not scroll');
+ time=4;staff.frames();const first=staff.viewport.scrollLeft;
+ time=4.5;staff.frames();const second=staff.viewport.scrollLeft;
+ time=5;staff.frames();const third=staff.viewport.scrollLeft;
+ assert.ok(first>0);assert.ok(Math.abs((second-first)-(third-second))<1e-8,'equal playback times must move equal pixel distances');
+ const renders=staff.renders();time=8;staff.frames();const centered=staff.viewport.scrollLeft;
+ assert.ok(Math.abs(centered-(staff.notes[16].getBBox().x+5-375/2))<12,'silent measures also advance steadily');
+ time=8.1;staff.frames();assert.ok(staff.viewport.scrollLeft>centered);assert.equal(staff.renders(),renders);
+ time=100;for(let index=0;index<90;index++)staff.frames();
+ assert.ok(Math.abs(staff.viewport.scrollLeft-(staff.viewport.scrollWidth-staff.viewport.clientWidth))<1);
+ time=0;for(let index=0;index<90;index++)staff.frames();assert.equal(staff.viewport.scrollLeft,0);
+ staff.props.getPlaybackTime=undefined;staff.render();const stopped=staff.viewport.scrollLeft;time=10;
+ for(let index=0;index<10;index++)staff.frames();assert.equal(staff.viewport.scrollLeft,stopped);
+});
+
+test('playback following respects reduced motion and physical zoom without scrolling a fitting score',t=>{
+ let time=4;
+ const events=Array.from({length:24},(_,index)=>({id:'zoom-follow-'+index,midi:60,duration:'quarter'}));
+ const staff=mount(t,{events,zoom:1.5,getPlaybackTime:()=>time},[],{width:375,grid:true,reducedMotion:true});
+ staff.frames();const expected=(staff.notes[8].getBBox().x+5)*1.5-375/2;
+ assert.ok(Math.abs(staff.viewport.scrollLeft-expected)<12);
+ staff.props.zoom=1;staff.render();staff.frames();assert.ok(Math.abs(staff.viewport.scrollLeft-(staff.notes[8].getBBox().x+5-375/2))<12);
+ host.reset();staff.viewport.scrollLeft=0;staff.frames();assert.equal(staff.viewport.scrollLeft,0,'unmount cancels the follow loop');
+ const short=mount(t,{getPlaybackTime:()=>time},[],{width:1280,grid:true,reducedMotion:true});
+ short.frames();assert.equal(short.viewport.scrollLeft,0);
 });

@@ -140,6 +140,46 @@ test('Staccato sounds shorter without moving later attacks, arpeggios, rests or 
  const preview=p.auditionTimeline([60,64],120,1,'up',undefined,true);assert.equal(preview.totalDuration,.5);assert.equal(preview.events[0].duration,.25);assert.equal(preview.events[1].time,.12);
 });
 
+test('playback highlight identities follow rolled chord attacks, tied events and staccato releases',()=>{
+ const state=apply([{midi:60,pitches:[60,64,67],duration:'quarter',arpeggio:'down',tieToNext:[60]},
+  {midi:60,pitches:[60,65],duration:'quarter'},{midi:69,duration:'quarter',staccato:true},{midi:null,duration:'quarter'}]);
+ const timeline=p.performanceTimeline(state.score),byEvent=index=>timeline.highlights.filter(mark=>JSON.parse(mark.id)[1]===events(state)[index].id);
+ const chord=byEvent(0);assert.deepEqual(chord.map(mark=>mark.time),[0,.06,.12]);
+ const tied=byEvent(1).find(mark=>JSON.parse(mark.id)[2]===m.eventTones(events(state)[1])[0].id);
+ assert.equal(tied.time,.5);assert.equal(tied.duration,.5);
+ assert.equal(timeline.events.filter(event=>event.midi===60).length,1);
+ assert.equal(byEvent(2)[0].time,1);assert.equal(byEvent(2)[0].duration,.25);assert.equal(byEvent(3).length,0);
+ assert.ok(timeline.highlights.every(mark=>JSON.parse(mark.id)[0]==='staff-1'));
+});
+
+test('highlight timing matches swung and tuplet note attacks and sounding releases',()=>{
+ let state=apply([{midi:60,duration:'eighth'},{midi:62,duration:'eighth'},{midi:null,duration:'half',dotted:true}]);
+ state=s.scoreReducer(state,{type:'swing',value:true});
+ const swung=p.performanceTimeline(state.score);
+ swung.events.forEach((event,index)=>{assert.equal(swung.highlights[index].time,event.time);assert.ok(Math.abs(swung.highlights[index].duration-event.duration*.9)<1e-10);});
+ let triplet=s.scoreReducer(s.emptyScore(),{type:'mode',mode:'edit'});triplet=pick(triplet,events(triplet)[0].id);
+ triplet=s.scoreReducer(triplet,{type:'tuplet',count:3,duration:'eighth',id:'highlight-triplet'});triplet=s.scoreReducer(triplet,{type:'mode',mode:'place'});
+ for(let index=0;index<3;index++)triplet=fill(triplet,index*B/3,60+index*2,'triplet-note-'+index);
+ const played=p.performanceTimeline(triplet.score);assert.equal(played.highlights.length,3);
+ played.events.forEach((event,index)=>{assert.equal(played.highlights[index].time,event.time);assert.ok(Math.abs(played.highlights[index].duration-event.duration*.9)<1e-10);});
+});
+
+test('scrolling uses one line-wide velocity independently of swing or intermediate note spacing',()=>{
+ let state=apply([{midi:60,duration:'eighth'},{midi:62,duration:'eighth'},{midi:null,duration:'half',dotted:true}]);
+ state=s.scoreReducer(state,{type:'swing',value:true});
+ const staff=state.score.staffs[0],columns=m.timedEvents(staff.events).map(span=>({staffId:staff.id,id:span.event.id,
+  start:span.start,end:span.end,x:100+span.start/B*100,endX:100+span.end/B*100}));
+ const points=p.playbackScrollPoints(state.score,columns),timeline=p.performanceTimeline(state.score);
+ assert.equal(points[0].time,0);assert.equal(points[0].x,100);
+ assert.equal(points.length,2,'individual note onsets must not retarget scrolling');
+ assert.equal(points.at(-1).time,timeline.totalDuration);assert.equal(points.at(-1).x,500);
+ assert.ok(points.every((point,index)=>!index||point.x>=points[index-1].x));
+ const repeated=p.playbackScrollPoints({...state.score,staffs:[staff,{...staff,id:'lower'}]},[...columns,...columns.map(column=>({...column,staffId:'lower'}))]);
+ assert.deepEqual(repeated,points,'simultaneous staffs share one advancing position');
+ const irregular=columns.map((column,index)=>index>0&&index<columns.length-1?{...column,x:column.x+100,endX:column.endX+150}:column);
+ assert.deepEqual(p.playbackScrollPoints(state.score,irregular),points);
+});
+
 test('Staccato notation appears only on the attack fragment and is parsed as an articulation by abcjs',()=>{
  const state=apply([{midi:60,duration:'whole',dotted:true,staccato:true},{midi:null,duration:'half'}]);
  const output=n.scoreNotation(state.score);assert.equal((output.abc.match(/\.C/g)??[]).length,1);

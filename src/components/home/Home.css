@@ -1,117 +1,77 @@
-.home-page {
-  display: grid;
-  place-items: center;
-  padding: 24px 16px;
+.home-page { position: relative; display: flex; flex-direction: column; width: 100%; padding: 0; }
+.home-graph { position: relative; flex: 1; width: 100%; min-height: var(--branch-height, 0px); overflow: hidden; isolation: isolate; }
+.home-graph::before { position: absolute; z-index: -1; inset: 0; background: radial-gradient(ellipse at center, #9c76d51a, transparent 70%); pointer-events: none; content: ''; }
+.home-graph-arrival { position: absolute; inset: 0; transform-origin: center; animation: home-arrival 850ms cubic-bezier(.16,1,.3,1) backwards; }
+.home-graph-scene { position: absolute; inset: 0; transform-origin: 0 0; transform: translate(var(--camera-x), var(--camera-y)) scale(var(--graph-zoom)); transition: transform 450ms cubic-bezier(.22,.7,.25,1); }
+.home-graph-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; animation: home-connectors-arrive 650ms ease 180ms backwards; }
+.home-edges-mobile { display: none; }
+.home-graph-edge { fill: none; stroke: #655374; stroke-width: 1; transition: stroke 220ms ease, filter 220ms ease; }
+.home-graph-edge-child { stroke: #494052; }
+.home-graph-edge[data-highlighted] { stroke: #c4a4ef; filter: drop-shadow(0 0 3px #bf91ff80); }
+/* Counter-scale surfaces to keep labels readable as the camera moves the graph. */
+.home-graph-hub, .home-section, .home-subpage { position: absolute; left: var(--node-x); top: var(--node-y); transform: translate(-50%, -50%) scale(calc(1 / var(--graph-zoom))); translate: calc(var(--float-x, 0px) / var(--graph-zoom)) calc(var(--float-y, 0px) / var(--graph-zoom)); transition: transform 450ms cubic-bezier(.22,.7,.25,1); }
+.home-graph-hub { z-index: 1; margin: 0; padding: 16px; width: min(230px, 52%); overflow-wrap: anywhere; text-align: center; border: 1px solid #a48ac3; border-radius: 36px 25px 42px 28px; background: linear-gradient(145deg, #3c2c48, #282434); box-shadow: 0 0 48px #ad83e110; color: #eee5ff; font-size: clamp(1.25rem, 2.8vw, 1.75rem); font-weight: 600; letter-spacing: -.04em; line-height: 1.2; }
+.home-graph-hub-long { font-size: 1rem; line-height: 1.4; }
+.home-graph-hub { animation: home-node-arrive 500ms ease 60ms backwards; transition: transform 450ms cubic-bezier(.22,.7,.25,1), border-color 220ms ease, box-shadow 220ms ease; }
+.home-graph-hub:is(:hover, :focus-within) { border-color: #c7a6ed; box-shadow: 0 0 0 5px #ad83e10a, 0 0 54px #ad83e126; }
+.is-focused .home-graph-hub { width: 48px; height: 48px; padding: 0; border-radius: 50%; }
+.home-parent-button { display: grid; place-items: center; width: 100%; height: 100%; min-height: 44px; padding: 0; border-radius: 50%; border: 0; background: transparent; color: inherit; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.home-section { z-index: 2; width: min(calc(var(--node-width, 160px) * .9), 40%); animation: home-node-arrive 550ms ease var(--arrival-delay, 160ms) backwards; }
+.home-section-button, .home-subpage :is(a, .home-logout-button) { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: var(--node-height, 52px); padding: 12px 18px; border: 1px solid color-mix(in srgb, var(--node-accent, #ad8bcf) 38%, #242129); border-radius: var(--node-radius, 32px); background: color-mix(in srgb, var(--node-accent, #ad8bcf) 8%, #242129); color: #e1d8eb; font: inherit; font-size: calc(.9375rem * var(--node-font, 1)); line-height: 1.4; text-align: center; text-decoration: none; cursor: pointer; transform: rotate(var(--node-tilt, 0deg)); -webkit-tap-highlight-color: transparent; transition: transform 220ms cubic-bezier(.2,.8,.2,1), color 180ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease; }
+.home-section-button { width: 100%; min-height: max(44px, calc(var(--node-height, 52px) * .88)); padding: 9px 14px; font-size: calc(.875rem * var(--node-font, 1)); }
+.home-section:is([data-node="mvg"], [data-node="brodle"], [data-node="redbull"]) .home-section-button { padding: 6px 12px; gap: 8px; }
+.home-section:is([data-node="brodle"], [data-node="redbull"]) .home-section-button { gap: 6px; }
+.home-section-logo { display: block; width: 100%; height: 44px; object-fit: contain; }
+.home-section-icon { flex-shrink: 0; width: 25px; height: 28px; }
+.home-section-name { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.home-section[data-node="profile"] .home-section-button { gap: 6px; padding: 6px 12px; }
+.home-profile-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home-profile-mascot.profile-avatar { flex-shrink: 0; width: 28px; height: 28px; margin: 0; }
+.home-profile-mascot.profile-avatar img { width: 28px; height: 28px; }
+.home-section[data-node="brodle"] .home-section-logo { filter: brightness(0) invert(1); }
+.home-section-link { border-color: var(--node-accent, #ad8bcf); box-shadow: 0 0 28px #ad83e11a; }
+.home-graph-dot { flex-shrink: 0; width: var(--dot-size, 9px); height: var(--dot-size, 9px); border: 1px solid var(--node-accent, #a48bc3); border-radius: 50%; background: color-mix(in srgb, var(--node-accent, #a48bc3) 50%, #302238); transition: background 180ms ease, box-shadow 180ms ease; }
+.home-section-button:is(:hover, :focus-visible), .home-subpage :is(a, button):is(:hover, :focus-visible), .home-parent-button:is(:hover, :focus-visible) { color: #f3ebff; }
+.home-section-button:is(:hover, :focus-visible), .home-subpage :is(a, button):is(:hover, :focus-visible) { border-color: var(--node-accent, #ac90d2); background: color-mix(in srgb, var(--node-accent, #ad8bcf) 17%, #242129); box-shadow: 0 8px 26px #0b081633, 0 0 28px #b48ce52b; }
+.home-section-button:is(:hover, :focus-visible) .home-graph-dot, .home-subpage a:is(:hover, :focus-visible) .home-graph-dot { background: var(--node-accent, #d0b1fa); box-shadow: 0 0 0 4px #c4b5fd18, 0 0 12px #c4b5fd66; }
+@media (hover: hover) and (pointer: fine) {
+  .home-section-button:hover, .home-subpage :is(a, button):hover { transform: translateY(-3px) rotate(calc(var(--node-tilt, 0deg) + 1.5deg)) scale(1.04); }
+}
+.home-section-button:active, .home-subpage :is(a, button):active { transform: rotate(var(--node-tilt, 0deg)) scale(.95); transition-duration: 80ms; }
+.home-page :is(a, button):focus-visible { outline: 2px solid #c4b5fd; outline-offset: 4px; }
+.home-subpage { width: var(--dot-size, 10px); height: var(--dot-size, 10px); }
+.home-subpage-dot { display: block; width: 100%; height: 100%; border: 1px solid var(--node-accent, #9a80b8); border-radius: 50%; background: color-mix(in srgb, var(--node-accent, #9a80b8) 55%, #302238); }
+.home-subpage.is-revealed { width: min(calc(var(--node-width, 180px) * .9), 22%); height: auto; z-index: 2; }
+.home-subpage :is(a, .home-logout-button) { min-height: max(44px, calc(var(--node-height, 48px) * .88)); padding: 9px 12px; font-size: calc(.8125rem * var(--node-font, 1)); animation: home-label-reveal 200ms 200ms ease both; }
+.home-logout-button { width: 100%; }
+.home-logout-button:disabled { opacity: .6; cursor: wait; }
+.home-account-error { position: fixed; z-index: 10; bottom: 20px; left: 50%; width: min(90vw, 28rem); margin: 0; padding: 14px 18px; transform: translateX(-50%); border: 1px solid #a34a66; border-radius: 12px; background: #321e2a; color: #fda4af; }
+.home-subpage a span:last-child { min-width: 0; overflow-wrap: anywhere; }
+@keyframes home-label-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes home-arrival { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
+@keyframes home-node-arrive { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: blur(0); } }
+@keyframes home-connectors-arrive { from { opacity: 0; } to { opacity: 1; } }
+/* Finish once on interaction; losing focus must not restart the entrance. */
+.home-graph[data-skip-arrival] :is(.home-graph-arrival, .home-graph-edges, .home-graph-hub, .home-section) { animation: none; }
+@media (max-width: 600px) {
+  .home-edges-desktop { display: none; }
+  .home-edges-mobile { display: block; }
+  .home-graph-hub, .home-section, .home-subpage { left: var(--mobile-x); top: var(--mobile-y); }
+  .home-graph-hub { padding: 12px 10px; font-size: 1.125rem; }
+  .home-graph-hub-long { font-size: .875rem; }
+  .home-section-button { padding: 8px 10px; font-size: calc(.8125rem * var(--node-font, 1)); }
+  .home-subpage.is-revealed { width: min(calc(var(--node-width, 160px) * .9), 36%); }
+  .home-subpage :is(a, .home-logout-button) { padding: 8px; gap: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-graph-arrival, .home-graph-scene, .home-graph-edges, .home-graph-edge, .home-graph-dot, .home-graph-hub, .home-section, .home-subpage, .home-section-button, .home-subpage :is(a, button) { transition: none; animation: none; }
+  .home-section-button:is(:hover, :active, :focus-visible), .home-subpage :is(a, button):is(:hover, :active, :focus-visible) { transform: rotate(var(--node-tilt, 0deg)); }
 }
 
-.home-graph {
-  position: relative;
-  width: min(100%, 820px);
-  height: clamp(460px, 60svh, 540px);
-  isolation: isolate;
-}
+.home-hub-content { display: flex; align-items: center; justify-content: center; gap: 10px; transform: rotate(-2deg); }
+.home-hub-face { display: block; flex-shrink: 0; width: 26px; height: auto; }
+.home-hub-name { min-width: 0; overflow-wrap: anywhere; }
 
-.home-graph::before {
-  position: absolute;
-  z-index: -1;
-  inset: -10% 0;
-  background: radial-gradient(ellipse at 50% 50%, #9c76d51a, #9c76d506 42%, transparent 68%);
-  pointer-events: none;
-  content: '';
-}
+.home-subpage[data-brand] a span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
-.home-graph-edges {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-/* Opaque node surfaces cover the line ends exactly at their borders. */
-.home-graph-edge {
-  stroke: #655374;
-  stroke-width: 1;
-  transition: stroke 180ms ease;
-}
-
-.home-graph-hub {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  margin: 0;
-  padding: 22px 28px;
-  transform: translate(-50%, -50%);
-  border: 1px solid #8e73b1;
-  border-radius: 22px;
-  background: linear-gradient(145deg, #332c40, #26222f);
-  box-shadow: 0 0 0 6px #b89ae105, 0 12px 48px #0b081633, 0 0 48px #ad83e110;
-  color: #eee5ff;
-  font-size: clamp(1.5rem, 3.2vw, 2rem);
-  font-weight: 600;
-  letter-spacing: -.04em;
-  line-height: 1.2;
-}
-
-.home-graph-node {
-  position: absolute;
-  left: var(--node-x);
-  top: var(--node-y);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  min-width: 44px;
-  min-height: 52px;
-  padding: 12px 18px;
-  transform: translate(-50%, -50%);
-  border: 1px solid #494151;
-  border-radius: 999px;
-  background: #242129;
-  box-shadow: 0 4px 16px #0b08161a;
-  color: #d3ccdf;
-  font-size: .9375rem;
-  line-height: 1.4;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
-  -webkit-tap-highlight-color: #b6a0e326;
-}
-
-.home-graph-dot {
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  border: 1px solid #a48bc3;
-  border-radius: 50%;
-  background: #6a527f;
-  box-shadow: 0 0 0 4px #a48bc30b;
-  transition: background 180ms ease, box-shadow 180ms ease;
-}
-
-.home-graph-node:is(:hover, :focus-visible) {
-  border-color: #ac90d2;
-  background: #30283b;
-  box-shadow: 0 0 24px #b48ce51a;
-  color: #f3ebff;
-}
-.home-graph-node:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 5px; }
-.home-graph-node:is(:hover, :focus-visible) .home-graph-label {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.home-graph-node:is(:hover, :focus-visible) .home-graph-dot {
-  background: #c4b5fd;
-  box-shadow: 0 0 0 4px #c4b5fd14;
-}
-
-/* Pointer and keyboard focus can highlight different connections simultaneously. */
-.home-graph:has(.node-mvg:is(:hover, :focus-visible)) .edge-mvg,
-.home-graph:has(.node-redbull:is(:hover, :focus-visible)) .edge-redbull,
-.home-graph:has(.node-brodle:is(:hover, :focus-visible)) .edge-brodle,
-.home-graph:has(.node-wildlife:is(:hover, :focus-visible)) .edge-wildlife { stroke: #c4b5fd; }
-
-@media (max-width: 480px) {
-  .home-graph-hub { padding: 20px; border-radius: 18px; }
-  .home-graph-node { gap: 9px; padding: 11px 13px; font-size: .875rem; }
-}
+.is-focused .home-section[aria-hidden="true"], .is-focused .home-subpage:not(.is-revealed) { visibility: hidden; }

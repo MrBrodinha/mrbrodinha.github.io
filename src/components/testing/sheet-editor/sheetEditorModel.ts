@@ -25,7 +25,9 @@ import { MAX_PART_EVENTS } from '../../brodle/lib/musicGame';
 export { swingPairs, swingScale } from '../../brodle/lib/musicGame';
 
 export const NOTE_VALUES = ['sixteenth', 'eighth', 'quarter', 'half', 'whole'] as const;
-export type NoteValue = (typeof NOTE_VALUES)[number] | 'thirty-second';
+// Thirty-seconds can be entered directly; dots, tuplets and tempo retain their existing values.
+export const NOTE_DURATIONS = ['thirty-second', ...NOTE_VALUES] as const;
+export type NoteValue = (typeof NOTE_DURATIONS)[number];
 export const MIN_MIDI = 0;
 export const MAX_MIDI = 127;
 export const POINTER_MIN = 53; // F3
@@ -816,6 +818,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return {
         ...state,
         duration,
+        dotted: duration === 'thirty-second' ? false : state.dotted,
         tick: nearestTarget(state.events, duration, state.tick),
         message: 'Choose a rhythmic position to fill with this note value.',
       };
@@ -950,11 +953,12 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
         !target ||
         !eventTones(target).length ||
         target.tuplet ||
-        !NOTE_VALUES.includes(action.duration as (typeof NOTE_VALUES)[number]) ||
+        !NOTE_DURATIONS.includes(action.duration) ||
         target.duration === action.duration
       )
         return state;
-      const events = changedSpan(state.events, target.id, { ...target, duration: action.duration }, bar);
+      const events = changedSpan(state.events, target.id, { ...target, duration: action.duration,
+        ...(action.duration === 'thirty-second' ? { dotted: false } : {}) }, bar);
       return events
         ? {
             ...commit(

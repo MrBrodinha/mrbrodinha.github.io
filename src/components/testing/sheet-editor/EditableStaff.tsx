@@ -16,7 +16,6 @@ import {
   commandAt,
   pitchY,
   pitchMidi,
-  staffStep,
   POINTER_MAX,
   measureTicks, meterBeatTicks, meterName, DEFAULT_METER, DEFAULT_TEMPO_BEAT,
   totalTicks,
@@ -31,14 +30,18 @@ import type {
   ScoreEvent,
   StaffGeometry,
 } from './sheetEditorModel';
-import { scoreNotation, legalCut } from './sheetEditorNotation';
+import { scoreNotation } from './sheetEditorNotation';
+import { notePaddingForBounds } from './sheetEditorLayout';
 import type { ScoreFragment } from './sheetEditorNotation';
-import { scoreRowCuts } from './sheetEditorLayout';
 import { inputPitch, refKey, scoreWithPartEvents } from './scoreModel';
+import { playbackScrollPoints } from './sheetEditorPlayback';
 import type { Score, NoteRef } from './scoreModel';
 
 type Command = PlacementCommand & { staffId?: string };
 type Props = EntryTool & {
+  getPlaybackTime?: () => number | null;
+  playingNotes?: ReadonlySet<string>;
+  staffNumbers?: Readonly<Record<string, number>>;
   zoom?: number;
   fixedClef?: boolean;
   allowChords?: boolean;
@@ -136,7 +139,6 @@ type EntryPreview = {
   event: ScoreEvent;
   anchorId: string;
 };
-const STAFF_ACTION_GAP = 48;
 const snapshot = (props: Props): Score =>
   props.score ?? {
     meter: DEFAULT_METER, tempoBeat: DEFAULT_TEMPO_BEAT,
@@ -329,28 +331,16 @@ function bindEvents(scene: Scene, score: Score) {
   scene.score = score;
   scene.events = score.staffs[0].events;
 }
-function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, zoom = 1, controls = false): Scene {
-  const leftPadding = 16, rightPadding = controls ? 128 / zoom : 16;
-  const width = Math.max(360, Math.floor(viewportWidth / zoom)),
-    register = score.staffs.flatMap((s) =>
-      s.events.flatMap((e) =>
-        eventTones(e).map((t) => staffStep(pitchMidi({ ...t.spelling, accidental: 0 }))),
-      ),
-    );
-  const low = Math.min(
-      ...score.staffs.map((s) => staffStep(CLEFS[s.clef].minimum)),
-      ...register,
-    ),
-    high = Math.max(staffStep(POINTER_MAX), ...register),
-    separation = Math.max(140, Math.ceil(((high - low) * 4 + 64) * 0.75));
-  let cuts: number[] = [],
-    packed = false;
-  for (
-    let attempt = 0;
-    attempt <= score.staffs.reduce((n, s) => n + s.events.length, 0) + 1;
-    attempt++
-  ) {
-    const notation = scoreNotation(score, cuts, separation);
+function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, zoom = 1, controls = false, staffNumbers?: Readonly<Record<string, number>>): Scene {
+  const leftPadding = 16, rightPadding = controls ? 72 / zoom : 16;
+  const width = Math.max(360, Math.floor(viewportWidth / zoom));
+  // Keep every part in one system. abcjs expands the SVG to its natural
+  // width when the score no longer fits; the viewport scrolls horizontally.
+  // abcjs reserves room for the notes actually present, including ledger
+  // lines. Avoid reserving every staff's full possible input range as well.
+  const notation = scoreNotation(score, [], 48, staffNumbers);
+  let minPadding = 6;
+  for (let attempt = 0; attempt < 6; attempt++) {
     element.replaceChildren();
     element.style.width = width + 'px';
     const [tune] = abcjs.renderAbc(element, notation.abc, {
@@ -359,7 +349,11 @@ function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, z
       add_classes: true,
       foregroundColor: 'currentColor',
       selectionColor: 'currentColor',
-      staffwidth: Math.max(220, width - leftPadding - rightPadding),
+      // Give native engraving enough room to keep its natural spacing instead
+      // of squeezing every bar into a fixed budget. Crop the unused paper below.
+      // A score-wide time grid would let one short subdivision inflate every bar.
+      staffwidth: width + notation.fragments.length * 100,
+      minPadding,
       paddingleft: leftPadding,
       paddingright: rightPadding,
       paddingtop: 24,
@@ -389,51 +383,24 @@ function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, z
       mapping: notation.fragments,
     };
     bindEvents(scene, score);
-    if (!packed) {
-      packed = true;
-      const weights: Record<string, number> = {};
-      for (const f of scene.fragments)
-        weights[JSON.stringify([f.staffId, f.id])] = Math.max(
-          weights[JSON.stringify([f.staffId, f.id])] ?? 36,
-          f.right - f.left + 22,
-        );
-      const proposed = scoreRowCuts(
-        score,
-        weights,
-        width - Math.max(...scene.rows.map((row) => row.geometry.left)) - rightPadding,
-      );
-      if (proposed.length) {
-        cuts = proposed;
-        continue;
-      }
+    const requiredPadding = notePaddingForBounds(scene.fragments, minPadding);
+    if (requiredPadding > minPadding) {
+      minPadding = requiredPadding;
+      continue;
     }
-    const overflow = scene.rows.find((row) =>
-      scene.fragments.some((f) => f.row === row.index && f.right > width - rightPadding),
-    );
-    if (overflow) {
-      const ticks = [
-        ...new Set(
-          scene.fragments
-            .filter((f) => scene.rows[f.row].system === overflow.system)
-            .map((f) => f.start)
-            .filter((t) => legalCut(score, t)),
-        ),
-      ].sort((a, b) => a - b);
-      if (ticks.length > 1) {
-        cuts = [...cuts, ticks[Math.ceil(ticks.length / 2)]].sort((a, b) => a - b);
-        continue;
-      }
-      // An indivisible group must remain readable. Keep its natural width
-      // and allow the local viewport to scroll instead of compressing glyphs.
-      const right = Math.max(width - 16, ...scene.fragments.map((f) => f.right));
-      svg.setAttribute('viewBox', `0 0 ${Math.ceil(right + rightPadding)} ${svg.viewBox.baseVal.height}`);
-    }
+    // Fit the paper to the actual notation, reserving room after the last bar
+    // for the add-measure button. The surrounding viewport supplies the backdrop.
+    const right = Math.ceil(Math.max(
+      ...scene.rows.map(row => row.geometry.right + rightPadding),
+      ...scene.fragments.map(fragment => fragment.right + rightPadding),
+    ));
+    svg.setAttribute('viewBox', `0 0 ${right} ${svg.viewBox.baseVal.height}`);
     // The SVG and every overlay use the same local coordinates. Physical sizing
     // implements zoom; native getScreenCTM maps input after scrolling/scaling.
     const top = Math.min(0, ...scene.rows.map((row) => row.top)),
       bottom = Math.max(
         scene.svg.viewBox.baseVal.height,
-        ...scene.rows.map((row) => row.bottom + (controls ? (STAFF_ACTION_GAP + 64) / zoom : 24)),
+        ...scene.rows.map((row) => row.bottom + 24),
       );
     if (top < 0 || bottom > scene.svg.viewBox.baseVal.height)
       scene.svg.setAttribute(
@@ -448,7 +415,7 @@ function engrave(element: HTMLDivElement, score: Score, viewportWidth: number, z
 
     return scene;
   }
-  throw new Error('Unable to fit score rows');
+  throw new Error('Unable to space the score without overlapping symbols');
 }
 function measuredTargets(scene: Scene, duration: EntryTool['duration']) {
   return scene.score.staffs.flatMap((staff) =>
@@ -627,7 +594,7 @@ export default function EditableStaff(props: Props) {
       gesture.current = null;
       clearPreview();
       try {
-        const scene = engrave(element, snapshot(latest.current), width, latest.current.zoom ?? 1, Boolean(latest.current.onProperty || latest.current.onAddMeasure || latest.current.staffActions));
+        const scene = engrave(element, snapshot(latest.current), width, latest.current.zoom ?? 1, Boolean(latest.current.onProperty || latest.current.onAddMeasure), latest.current.staffNumbers);
         committed.current = scene;
         if (surface.current) {
           surface.current.style.width = scene.width + 'px';
@@ -680,7 +647,41 @@ export default function EditableStaff(props: Props) {
       clearPreview();
       element.replaceChildren();
     };
-  }, [events, props.score, props.zoom, retry, clearPreview]);
+  }, [events, props.score, props.zoom, props.staffNumbers, retry, clearPreview]);
+
+  useEffect(() => {
+    const scene = committed.current;
+    if (!scene) return;
+    for (const head of scene.heads) {
+      if (!head.glyph) continue;
+      const key = refKey({ staffId: head.staffId, eventId: head.eventId, toneId: head.toneId });
+      head.glyph.dataset.playbackStaff = String(props.staffNumbers?.[head.staffId] ?? scene.score.staffs.findIndex(part => part.id === head.staffId) + 1);
+      head.glyph.classList.toggle('sheet-editor-note-playing', props.playingNotes?.has(key) ?? false);
+    }
+  }, [props.playingNotes, props.staffNumbers, props.score, events, props.zoom, ready, layoutRevision]);
+
+  useEffect(() => {
+    const scene = committed.current, scroll = viewport.current, getTime = props.getPlaybackTime;
+    if (!scene || !scroll || !getTime || !ready) return;
+    const points = playbackScrollPoints(scene.score, scene.columns);
+    if (!points.length) return;
+    let animationFrame: number;
+    const follow = () => {
+      const time = getTime();
+      if (time !== null) {
+        const from = points[0], until = points[points.length - 1];
+        const fraction = until.time > from.time ? Math.max(0, Math.min(1, (time - from.time) / (until.time - from.time))) : 0;
+        const x = (from.x + (until.x - from.x) * fraction - scene.svg.viewBox.baseVal.x) * scene.zoom;
+        const target = Math.max(0, Math.min(scroll.scrollWidth - scroll.clientWidth, x - scroll.clientWidth / 2));
+        // Audio time sets one constant speed for the whole line. Frame updates
+        // are smooth without note-based retargeting or easing acceleration.
+        scroll.scrollLeft = target;
+      }
+      animationFrame = requestAnimationFrame(follow);
+    };
+    animationFrame = requestAnimationFrame(follow);
+    return () => cancelAnimationFrame(animationFrame);
+  }, [props.getPlaybackTime, props.score, events, props.zoom, ready, layoutRevision]);
 
   useEffect(() => {
     const scene = committed.current;
@@ -759,14 +760,11 @@ export default function EditableStaff(props: Props) {
       if (!inverse) return null;
       const local = svgPoint({ x: event.clientX, y: event.clientY }, inverse);
       const scale = scene.svg.getBoundingClientRect().width / scene.svg.viewBox.baseVal.width;
-      const row = scene.rows.find((row) => local.y >= row.top && local.y <= row.bottom);
-      if (!row) return null;
       const head = scene.heads
         .filter(
           (head) =>
-            head.row === row.index &&
             Math.abs(local.x - head.x) <= (event.pointerType === 'touch' ? 10 : 6) / scale &&
-            Math.abs(local.y - head.y) <= row.geometry.step * 0.6,
+            Math.abs(local.y - head.y) <= scene.rows[head.row].geometry.step * 0.6,
         )
         .sort(
           (a, b) =>
@@ -779,6 +777,12 @@ export default function EditableStaff(props: Props) {
           toneId: head.toneId,
           staffId: head.staffId,
         };
+      // Compact staffs can have overlapping ledger-entry ranges. Actual
+      // noteheads win above; blank paper belongs to the nearest staff.
+      const distance = (row: System) => Math.abs(local.y - (row.geometry.bottom - 4 * row.geometry.step));
+      const row = scene.rows.filter(row => local.y >= row.top && local.y <= row.bottom)
+        .sort((a, b) => distance(a) - distance(b))[0];
+      if (!row) return null;
       if (latest.current.locked || latest.current.mode === 'edit') {
         const rest = scene.fragments.find(
           (note) =>
@@ -979,7 +983,8 @@ export default function EditableStaff(props: Props) {
     : 0;
   const score = snapshot(props), measured = scene && props.onProperty ? markings(scene) : [];
   const activate = (kind: 'clef' | 'key' | 'tempo' | 'meter', staffId: string, anchor: HTMLElement) => { if (props.locked || (props.fixedClef && kind === 'clef')) return; gesture.current = null; clearPreview(); props.onProperty?.(kind, staffId, anchor); };
-  const markingLabel = (kind: Marking['kind'], staffId: string) => kind === 'clef' && props.fixedClef ? 'Treble clef (fixed for Game melody)' : kind === 'clef' ? `Change clef for staff ${score.staffs.findIndex(part => part.id === staffId) + 1}, currently ${score.staffs.find(part => part.id === staffId)?.clef}` : kind === 'key' ? `Change key signature, currently ${score.key}, whole score` : kind === 'meter' ? `Change time signature, currently ${meterName(score.meter)}, whole score` : `Change tempo, currently ${score.tempoBeat?.dotted ? 'dotted ' : ''}${score.tempoBeat?.duration ?? 'quarter'} = ${score.bpm}, whole score`;
+  const staffNumber = (staffId: string) => props.staffNumbers?.[staffId] ?? score.staffs.findIndex(part => part.id === staffId) + 1;
+  const markingLabel = (kind: Marking['kind'], staffId: string) => kind === 'clef' && props.fixedClef ? 'Treble clef (fixed for Game melody)' : kind === 'clef' ? `Change clef for staff ${staffNumber(staffId)}, currently ${score.staffs.find(part => part.id === staffId)?.clef}` : kind === 'key' ? `Change key signature, currently ${score.key}, whole score` : kind === 'meter' ? `Change time signature, currently ${meterName(score.meter)}, whole score` : `Change tempo, currently ${score.tempoBeat?.dotted ? 'dotted ' : ''}${score.tempoBeat?.duration ?? 'quarter'} = ${score.bpm}, whole score`;
   return (
     <section aria-label="Editable musical staff">
       {error && (
@@ -992,7 +997,7 @@ export default function EditableStaff(props: Props) {
       )}
       {!ready && !error && <p role="status">Preparing the staff…</p>}
       {props.onProperty && <div className="score-property-fallbacks" role="group" aria-label="Score markings">
-        {score.staffs.filter(part => !measured.some(mark => mark.kind === 'clef' && mark.staffId === part.id)).map((part,index) => <button key={part.id} type="button" data-studio-panel disabled={props.locked || props.fixedClef} data-clef-staff={part.id} aria-label={markingLabel('clef',part.id)} onClick={event => activate('clef',part.id,event.currentTarget)}>Staff {index+1} · {part.clef}</button>)}
+        {score.staffs.filter(part => !measured.some(mark => mark.kind === 'clef' && mark.staffId === part.id)).map(part => <button key={part.id} type="button" data-studio-panel disabled={props.locked || props.fixedClef} data-clef-staff={part.id} aria-label={markingLabel('clef',part.id)} onClick={event => activate('clef',part.id,event.currentTarget)}>Staff {staffNumber(part.id)} · {part.clef}</button>)}
         {(['key','meter','tempo'] as const).filter(kind => !measured.some(mark => mark.kind === kind)).map(kind => <button key={kind} type="button" data-studio-panel disabled={props.locked} aria-label={markingLabel(kind,score.staffs[0].id)} onClick={event => activate(kind,score.staffs[0].id,event.currentTarget)}>{kind === 'key' ? `Key: ${score.key}` : kind === 'meter' ? meterName(score.meter) : <><RhythmSymbol duration={score.tempoBeat?.duration ?? 'quarter'} dotted={score.tempoBeat?.dotted} /><span>= {score.bpm}</span></>}</button>)}
       </div>}
 
@@ -1154,10 +1159,9 @@ export default function EditableStaff(props: Props) {
           {scene && (props.onProperty || props.onAddMeasure || props.staffActions) && <div className="score-native-controls" data-studio-panel style={{ width: scene.width, height: scene.height }} onFocusCapture={() => clearPreview()} onPointerMove={event => { event.stopPropagation(); clearPreview(); }} onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
 
             {measured.map((mark,index) => <button key={`${mark.kind}-${index}`} type="button" className="score-marking-target" aria-label={markingLabel(mark.kind,mark.staffId)} data-clef-staff={mark.kind === 'clef' ? mark.staffId : undefined} data-property={mark.kind} disabled={props.locked || (props.fixedClef && mark.kind === 'clef')} style={{ left: (mark.bounds.left - (scene.svg.viewBox.baseVal.x ?? 0))*(props.zoom??1), top: (mark.bounds.top - (scene.svg.viewBox.baseVal.y ?? 0))*(props.zoom??1), width: (mark.bounds.right-mark.bounds.left)*(props.zoom??1), height: Math.max(30,(mark.bounds.bottom-mark.bounds.top)*(props.zoom??1)) }} onClick={event => activate(mark.kind,mark.staffId,event.currentTarget)} />)}
-            {lastRow && props.onAddMeasure && <button type="button" className="score-add-measure" aria-label="Add measure" disabled={props.locked}
-              style={{ left: scene.width - 116, top: (measureCenter - (scene.svg.viewBox.baseVal.y ?? 0)) * (props.zoom ?? 1), transform: 'translateY(-50%)' }}
-              onClick={() => { if (!props.locked) { gesture.current = null; clearPreview(); props.onAddMeasure?.(); } }}>+ Measure</button>}
-            {lastRow && props.staffActions && <div className="score-inline-staff-actions" style={{ left: ((lastRow.geometry.left + lastRow.geometry.right) / 2 - (scene.svg.viewBox.baseVal.x ?? 0)) * (props.zoom ?? 1), top: (lastRow.bottom - (scene.svg.viewBox.baseVal.y ?? 0)) * (props.zoom ?? 1) + STAFF_ACTION_GAP, transform: 'translateX(-50%)' }}>{props.staffActions}</div>}
+            {lastRow && props.onAddMeasure && <button type="button" className="score-add-measure" aria-label="Add measure" title="Add measure" disabled={props.locked}
+              style={{ left: scene.width - 56, top: (measureCenter - (scene.svg.viewBox.baseVal.y ?? 0)) * (props.zoom ?? 1), transform: 'translateY(-50%)' }}
+              onClick={() => { if (!props.locked) { gesture.current = null; clearPreview(); props.onAddMeasure?.(); } }}><span aria-hidden="true">+</span></button>}
 
           </div>}
 
@@ -1181,6 +1185,7 @@ export default function EditableStaff(props: Props) {
           </div>
         </div>
       </div>
+      {props.staffActions && <div className="score-inline-staff-actions" data-studio-panel>{props.staffActions}</div>}
     </section>
   );
 }

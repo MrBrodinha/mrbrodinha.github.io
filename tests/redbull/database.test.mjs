@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { verifyOpenAccess } from './open-access-checks.mjs';
+import { verifyPublicBrowsing } from './public-browsing-checks.mjs';
 
 const alice='11111111-1111-4111-8111-111111111111', bob='22222222-2222-4222-8222-222222222222', mallory='33333333-3333-4333-8333-333333333333';
 const drinkId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', uploadId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const uploadPath=alice+'/'+uploadId+'/'+'a'.repeat(64)+'.png';
 
-test('private two-account access, atomic entries, ownership, uploads and revocation', async () => {
+test('historical private access upgrades to verified participation with ownership and rolling quotas', async () => {
   const db=new PGlite();
   const role=async(id)=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(id?{sub:id,role:'authenticated'}:{role:'anon'})]);await db.exec('set role '+(id?'authenticated':'anon'));};
   const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0];
@@ -111,6 +113,33 @@ test('private two-account access, atomic entries, ownership, uploads and revocat
     await db.exec('rollback');
     for(const score of [-1,11])await assert.rejects(db.query('update public.redbull_rating set rating=$1 where redbull_id=$2',[score,drinkId]),{code:'23514'});
 
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('../../database/migrations/202612040025_energy_drink_brands.sql',import.meta.url),'utf8'));
+    assert.equal(await scalar('select brand from public.redbull where id=$1',[drinkId]),'Red Bull','existing catalog brands default without changing reviews');
+    assert.equal(await scalar('select rating from public.redbull_rating where redbull_id=$1',[drinkId]),4);
+    for (const brand of [null,'','  ','x'.repeat(61)]) await assert.rejects(db.query('update public.redbull set brand=$1 where id=$2',[brand,drinkId]),{code:brand===null?'23502':'23514'});
+    assert.equal(await scalar("select has_function_privilege('anon','public.create_redbull_entry(uuid,text,text,text,text,text,smallint,text,text)','execute')"),false);
+    await role(alice);
+    assert.equal(await scalar('select brand from public.redbull where id=$1',[drinkId]),'Red Bull','enabled clients can select the brand column');
+    assert.deepEqual(await create(),{...first,drink:{...preservedDrink,brand:'Red Bull'}},'old requests remain retryable after brand migration');
+    await db.exec('begin');
+    for (const [brand,expected] of [['  monster ','Monster'],['red   bull','Red Bull'],['  Local   Energy  ','Local Energy'],['x'.repeat(60),'x'.repeat(60)]]) {
+      const input=values({p_id:crypto.randomUUID(),p_source_url:null,p_brand:brand});
+      const result=await create(input);
+      assert.equal(result.drink.brand,expected);
+      assert.deepEqual(await create(input),result,'brand-aware retries remain idempotent');
+      await db.exec('savepoint changed_brand');
+      await assert.rejects(create({...input,p_brand:'Another Brand'}),/redbull_entry_already_created/);
+      await db.exec('rollback to savepoint changed_brand');
+    }
+    await db.exec('rollback');
+    for (const brand of [null,'','  ','\t\n','x'.repeat(61)]) await assert.rejects(create(values({p_id:crypto.randomUUID(),p_source_url:null,p_brand:brand})),{code:'22023'});
+    await assert.rejects(db.query("update public.redbull set brand='Monster' where id=$1",[drinkId]),{code:'42501'});
+    await role(mallory);
+    assert.equal(await scalar('select count(*)::int from public.redbull'),0);
+    await assert.rejects(create(values({p_id:crypto.randomUUID(),p_source_url:null,p_brand:'Monster'})),{code:'42501'});
+    await role(alice);
+
     await assert.rejects(create(values({p_name:'Changed'})),/redbull_entry_already_created/);
     for(const invalid of [{p_rating:-1},{p_rating:11},{p_name:' '},{p_flavour:null},{p_flavour:''},{p_flavour:'  '},{p_flavour:'\t \n'},{p_flavour:'x'.repeat(201)},{p_image_url:'javascript:alert(1)'},{p_source_url:'https://user:password@example.test/'},{p_name:'x'.repeat(161)}])await assert.rejects(create(values({p_id:crypto.randomUUID(),p_source_url:null,...invalid})),{code:'22023'});
     await assert.rejects(create(values({p_id:crypto.randomUUID(),p_opinion:'FORCE_FAILURE',p_source_url:null})),/forced_rating_failure/);
@@ -144,5 +173,7 @@ test('private two-account access, atomic entries, ownership, uploads and revocat
       if(actor){await assert.rejects(create(),{code:'42501'});await assert.rejects(db.query('insert into public.redbull_rating(redbull_id,rating)values($1,3)',[drinkId]),{code:'42501'});await assert.rejects(db.query('insert into storage.objects(bucket_id,name)values($1,$2)',['redbull-images',actor+'/blocked.png']),{code:'42501'});}
     }
     await role(bob);assert.equal(await scalar('select count(*)::int from public.redbull'),2,'revocation preserves the catalog and existing reviews');
+    await verifyOpenAccess(db,{role,scalar,create,values,alice,bob,mallory,drinkId,uploadPath});
+    await verifyPublicBrowsing(db,{role,scalar,create,values,alice,bob,mallory,drinkId,uploadPath});
   }finally{await db.close();}
 });

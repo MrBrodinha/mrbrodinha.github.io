@@ -12,7 +12,8 @@ const TAP_DECAY_SECONDS = .42;
 const TAP_DURATION_SECONDS = .45;
 
 export type ScheduledTone = { midi: number; time: number; duration: number; sustain?: boolean };
-export type AudioTimeline = { events: ScheduledTone[]; totalDuration: number };
+export type TimelineHighlight = { id: string; time: number; duration: number };
+export type AudioTimeline = { events: ScheduledTone[]; totalDuration: number; highlights?: TimelineHighlight[] };
 
 type Voice = {
   stop: (time?: number) => void;
@@ -48,6 +49,8 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
   const heldNotes = useRef(new Map<string, HeldNote>());
   const playbackTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const sequenceNotes = useRef(new Map<number, number>());
+  const sequenceHighlights = useRef(new Map<string, number>());
+  const playbackClock = useRef<{ context: AudioContext; start: number; duration: number } | null>(null);
   const playbackRequest = useRef(0);
   const audioGeneration = useRef(0);
   const nextVoiceId = useRef(0);
@@ -63,6 +66,12 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
   const [playing, setPlaying] = useState<string | null>(null);
   const [audioError, setAudioError] = useState('');
   const [pressedNotes, setPressedNotes] = useState<Set<number>>(new Set());
+  const [activeHighlights, setActiveHighlights] = useState<ReadonlySet<string>>(new Set());
+  const getPlaybackTime = useCallback(() => {
+    const clock = playbackClock.current;
+    return !clock || clock.context.state === 'closed' ? null
+      : Math.max(0, Math.min(clock.duration, clock.context.currentTime - clock.start));
+  }, []);
 
   const clearReverb = useCallback(() => {
     const graph = reverbGraph.current;
@@ -110,9 +119,12 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
 
   const stopSequence = useCallback(() => {
     playbackRequest.current += 1;
+    playbackClock.current = null;
     playbackTimers.current.forEach(clearTimeout);
     playbackTimers.current.clear();
     sequenceNotes.current.clear();
+    sequenceHighlights.current.clear();
+    setActiveHighlights(new Set());
     updatePressedNotes();
     sequenceVoices.current.forEach((voice) => voice.stop());
     sequenceVoices.current.clear();
@@ -295,10 +307,14 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
     try {
       const requested = build();
       // Freeze the accepted values before awaiting a sampler or resumed context.
-      const timeline = { totalDuration: requested.totalDuration, events: requested.events.map(event => ({ ...event })) };
+      const timeline = { totalDuration: requested.totalDuration, events: requested.events.map(event => ({ ...event })),
+        highlights: (requested.highlights ?? []).map(mark => ({ ...mark })) };
       if (
         !Number.isFinite(timeline.totalDuration) || timeline.totalDuration < 0 ||
-        (strict && (timeline.totalDuration > 3600 || timeline.events.length > 4096)) ||
+        (strict && (timeline.totalDuration > 3600 || timeline.events.length > 4096 || timeline.highlights.length > 32768)) ||
+        timeline.highlights.some(mark => typeof mark.id !== 'string' || !mark.id.length || mark.id.length > 512 ||
+          !Number.isFinite(mark.time) || !Number.isFinite(mark.duration) || mark.time < 0 || mark.duration <= 0 ||
+          mark.time + mark.duration > timeline.totalDuration + 1e-8) ||
         timeline.events.some(event =>
           !Number.isFinite(event.time) || !Number.isFinite(event.duration) ||
           event.time < 0 || event.duration <= 0 ||
@@ -335,14 +351,27 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
       };
       const start = context.currentTime + .03;
       const { events, totalDuration } = timeline;
+      playbackClock.current = { context, start, duration: totalDuration };
       events.forEach(({ midi, time, duration, sustain }) => {
         sequenceVoices.current.add(createVoice(context, output, instrument, midi, start + time, duration, { sustain }));
         highlight([midi], start + time, true);
         highlight([midi], start + time + duration * (sustain ? 1 : .9), false);
       });
+      for (const mark of timeline.highlights) {
+        const update = (adding: boolean) => {
+          const count = (sequenceHighlights.current.get(mark.id) ?? 0) + (adding ? 1 : -1);
+          if (count > 0) sequenceHighlights.current.set(mark.id, count); else sequenceHighlights.current.delete(mark.id);
+          setActiveHighlights(new Set(sequenceHighlights.current.keys()));
+        };
+        schedule(start + mark.time, () => update(true));
+        schedule(start + mark.time + mark.duration, () => update(false));
+      }
       const time = start + totalDuration;
       schedule(time, () => {
+        playbackClock.current = null;
         sequenceNotes.current.clear();
+        sequenceHighlights.current.clear();
+        setActiveHighlights(new Set());
         updatePressedNotes();
         setPlaying(null);
       });
@@ -526,5 +555,5 @@ export function usePianoAudio(defaultMelody: readonly Pick<MelodyStep, 'midi' | 
   }, [stopAudio, releaseNote, releaseHeldNotes]);
 
   return { sound, setSound, soundStatus, soundProgress, usingSynthFallback, retrySound, volume, setVolume, reverb, setReverb,
-    playing, audioError, setAudioError, pressedNotes, playNotes, playMelody, playArrangement, playTimeline, startNote, releaseNote, stopAudio };
+    playing, audioError, setAudioError, pressedNotes, activeHighlights, getPlaybackTime, playNotes, playMelody, playArrangement, playTimeline, startNote, releaseNote, stopAudio };
 }

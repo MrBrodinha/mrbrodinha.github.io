@@ -71,9 +71,16 @@ function restoreTies(tune: TuneObject, score: Score, fragments: readonly ScoreFr
         pitch.endTie = true;
     });
   });
+  // abcjs turns zero-duration y0 spacers into quarter notes in its time grid.
+  // They are only ABC padding, so omit them from engraving to keep the visual
+  // timeline aligned with real note/rest durations.
+  for (const line of tune.lines) for (const staff of line.staff ?? []) for (const voice of staff.voices ?? []) {
+    const musical = voice.filter(item => !(item.el_type === 'note' && item.rest?.type === 'spacer' && item.duration === 0));
+    voice.splice(0, voice.length, ...musical);
+  }
   return tune;
 }
-export function scoreNotation(score: Score, cuts: readonly number[] = [], separation = 140) {
+export function scoreNotation(score: Score, cuts: readonly number[] = [], separation = 140, staffNumbers?: Readonly<Record<string, number>>) {
   const barTicks = measureTicks(score.meter), beamLength = beamTicks(score.meter), tempoBeat = score.tempoBeat ?? DEFAULT_TEMPO_BEAT;
   const tempoDenominator = 4 * TICKS_PER_BEAT / NOTE_TICKS[tempoBeat.duration];
   const tempoFraction = tempoBeat.dotted ? `3/${tempoDenominator * 2}` : `1/${tempoDenominator}`;
@@ -186,10 +193,10 @@ export function scoreNotation(score: Score, cuts: readonly number[] = [], separa
     }
   });
   const fragments = mapped.flat().sort((a, b) => a.row - b.row || a.start - b.start);
-  const voices = score.staffs.map((s, i) => `V:s${i} clef=${s.clef}`).join('\n');
+  const voices = score.staffs.map((s, i) => `V:s${i} clef=${s.clef}${staffNumbers ? ` name="Staff ${staffNumbers[s.id] ?? i + 1}"` : ''}`).join('\n');
   const music = score.staffs.map((_, i) => `[V:s${i}] ` + bodies[i].join('\n')).join('\n');
   return {
-    abc: `X:1\nM:${meterName(score.meter)}\nL:1/4\nQ:${tempoFraction}=${score.bpm}\n%%staffsep ${separation}\n%%sysstaffsep ${separation}\n%%stretchlast 1\n%%score { ${score.staffs.map((_, i) => 's' + i).join(' ')} }\n${voices}\nK:${score.key}\n${music}\n`,
+    abc: `X:1\nM:${meterName(score.meter)}\nL:1/4\nQ:${tempoFraction}=${score.bpm}\n%%staffsep ${separation}\n%%sysstaffsep ${separation}\n%%stretchlast 0\n%%score { ${score.staffs.map((_, i) => 's' + i).join(' ')} }\n${voices}\nK:${score.key}\n${music}\n`,
     fragments,
     afterParsing: (tune: TuneObject) => restoreTies(tune, score, fragments),
     stepIndices: fragments.map((f) => f.eventIndex),

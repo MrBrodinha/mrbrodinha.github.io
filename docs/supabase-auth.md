@@ -1,11 +1,12 @@
 # Shared accounts: deployment and Supabase configuration
 
 The app uses one Supabase client and AuthProvider for the entire origin. Brodle
-stays playable as a guest. Red Bull is now private to at most two manually
-enabled accounts, using `public.users.redbull_enabled`. RLS restricts access and
-keeps rating updates/deletes limited to their owner. Participant-key login is
-not used. Apply the later Red Bull migration and follow
-[the private Red Bull guide](redbull-private.md) for access and image uploads.
+stays playable as a guest. Energy Drink Rater is publicly browsable after drink
+migrations `0027`/`0028`; verified, unblocked accounts can rate, add drinks and upload,
+with database-enforced quotas. RLS keeps rating
+updates/deletes limited to their owner. Participant-key login is not used.
+Apply the later drink migrations and follow
+[the Energy Drink Rater guide](redbull-private.md) for access, limits and image uploads.
 
 ## Frontend environment
 
@@ -58,7 +59,9 @@ data, changing foreign keys, or replacing your `redbull_rating_updated` trigger.
 The catalog comes directly from `public.redbull`, so ratings always use the
 actual UUID. Source URLs remain available for links; no numeric-ID or name
 matching is used. The old static JSON exports are now offline archives under
-`tools/catalog/data/`; private Red Bull has no guest-preview fallback.
+`tools/catalog/data/`; guests read the same live catalog after migrations
+`0027`/`0028`. `0028` restores explicit anonymous review/username grants when
+older project permissions still return `42501` after `0027`.
 
 Scores follow the updated database constraint after migration `0007`: **0–10 and required**, with optional
 opinions up to 2,000 characters in the UI. An opinion without a score is kept as
@@ -71,7 +74,8 @@ Only `id, username` are granted for reading profiles. The client explicitly
 selects only those columns; rating queries join only `username`. RLS stays on.
 Ownership policies plus restrictive guards protect insert/update/delete against
 forged `user_id` values even if older permissive policies exist. The later `0006`
-migration adds restrictive Red Bull access guards. Existing RLS policy SQL was
+migration adds restrictive Red Bull access guards; `0027` limits those account
+guards to writes and allows public catalog/review reads. Existing RLS policy SQL was
 not supplied: review restrictive legacy
 policies before deployment, since they can still deny a legitimate user's writes.
 Do not disable RLS or give browser clients access to `auth.users`.
@@ -85,8 +89,38 @@ In **Authentication → Sign In / Providers** (the Email provider/settings):
 - Enable **Confirm email**. This is required: the server must reject login
   before verification. Client checks complement it, but cannot replace it.
 - Leave anonymous sign-ins disabled; Brodle guests do not need Auth accounts.
-- Set minimum password length to **8** or higher. The UI requires at least 8;
-  stronger dashboard password requirements are enforced by Supabase.
+- Set minimum password length to **12** and required characters to the strongest
+  option: **lowercase, uppercase, digits, and symbols**. Signup and recovery forms
+  require 12–128 characters with all four character types. Configure these Auth
+  settings as well so direct API requests enforce the same policy; frontend
+  validation alone cannot enforce server security. Existing passwords remain
+  usable for login.
+  See [Supabase password security](https://supabase.com/docs/guides/auth/password-security).
+
+### Signup password retries and throttling
+
+The form has no three-password-attempt counter. Weak passwords are validated
+locally before `signUp`, so correcting a password that fails these rules does
+not consume an Auth request. Passwords accepted locally can still be rejected
+by the project's server-side password rules.
+
+The requested target is ten signup attempts before throttling. This is a
+hosted Auth configuration change, not a frontend counter or SQL migration.
+Inspect the project's **Authentication → Rate Limits** and Auth logs to
+identify the current limiter before changing it: Supabase counts requests
+over time windows, rather than guesses typed into the password field.
+
+`over_request_rate_limit` indicates request throttling;
+`over_email_send_rate_limit` indicates the verification/recovery email budget.
+The UI now distinguishes email limits instead of promising the same one-minute
+wait for both. With Supabase's built-in email provider, the email budget is
+two per hour; raising that budget requires custom SMTP or a Send Email hook.
+An email budget of ten is distinct from allowing ten password corrections.
+No live limit change can be claimed until the actual project configuration
+has been inspected, updated and verified.
+
+See [Auth rate limits](https://supabase.com/docs/guides/auth/rate-limits) and
+[changing Auth rate limits](https://supabase.com/docs/guides/auth/rate-limits/change).
 
 Under **Authentication → URL Configuration**, set **Site URL** to:
 
@@ -186,14 +220,26 @@ The Supabase SDK manages its own persisted session, including its Auth user
 object; that SDK-managed session can contain the current user's email. The app
 creates no separate email/password cache. Only public usernames appear in the UI.
 
-All site pages share a top-left **← MrBrodinha**, **Log out**, and **Profile**
-group (guests see login/signup). A shared footer contains the spinning-face GIF,
-site name, and GitHub link. Usernames are shown on the profile and where needed
-for author/rating credit. The styled profile card keeps its centered logout and
-back arrow. The arrow returns to the originating page, retaining an opened
-melody’s URL; direct visits fall back to Brodle. Brodle’s top-right navigation
-groups **Create a melody**, **My melodies**, the administrator’s **Manage Brodle**,
-and **Play Brodle**.
+Site pages share a home link and account controls (guests see login/signup).
+The login and profile pages hide duplicate header account controls. The homepage places the spinning-face GIF beside its central name. Footer
+branding is removed; Brodle retains its music credits. Usernames are
+shown on the profile and where needed for author/rating credit. The profile card
+contains the avatar, username, divider, logout, and a Change password link to the
+email recovery flow.
+
+The profile shows a random curated avatar each time the page opens. It stays
+stable during that visit and does not read or save an account avatar preference.
+No database changes are needed. Add images to `public/media/avatars/` and rebuild
+to include them (PNG, JPG/JPEG, WebP, GIF, or AVIF; lowercase extensions).
+The default image is also eligible. The `ough.png` avatar has a 1% chance on each
+profile visit; the remaining 99% is shared equally by the other images. Each profile visit also randomly chooses
+one of ten animations: sideways spin, clockwise turn, bounce, float, wobble,
+pulse, flip, swing, squash/stretch, or figure-eight. The animation also receives a random speed from 1× to 3× its base speed.
+The image, animation, and speed stay stable through re-renders. The login image keeps its two-second spin. All animations
+respect reduced motion preferences.
+
+Brodle’s navigation groups **Create a melody**, **My melodies**, the
+administrator’s **Manage Brodle**, and **Play Brodle**.
 
 Rating drafts (scores/opinions only) use local storage scoped to Auth user ID.
 They cannot carry over when another user signs in. Brodle progress is also scoped
@@ -212,8 +258,10 @@ See [the Brodle guide](brodle-library.md) for migration and sync behavior.
   confirms and signs in. Refresh and open another tab: session is restored.
 - Recovery: request link, open it logged out/in another browser, update password,
   sign in with the new password. Invalid/expired links offer a fresh request.
-- Guests can play Brodle; Red Bull requires an enabled account.
-- Confirmed, Red Bull-enabled users A and B can each save a rating for the same drink, compare
+- Guests can play Brodle and browse/filter Energy Drink Rater, read reviews and
+  view catalog images. Rating, opinions, additions and uploads require a
+  verified, unblocked account. Confirm that direct anonymous writes are denied.
+- Confirmed users A, B and C can each save a rating for the same drink, compare
   usernames/results, edit and delete their own entries only. Test ownership via
   direct REST requests as well as the UI.
 - `npm test` and `npm run build` pass. The test suite executes the migration and
@@ -222,8 +270,9 @@ See [the Brodle guide](brodle-library.md) for migration and sync behavior.
   it does not verify the live project's trigger, settings, or existing policies.
 
 `tests/auth/fixtures/rating-ownership.sql` is a local fixture for the historical
-`0001` policy tests. Current private-access checks live in
-`tests/redbull/database.test.mjs`. Run both through `npm test`; these fixtures
+`0001` policy tests. Historical access upgrades and current public-read/protected-write
+checks live in `tests/redbull/database.test.mjs`, including the
+`public-browsing-checks.mjs` helper. Run both through `npm test`; these fixtures
 execute in embedded PostgreSQL and do not change live data.
 
 Sources: [password-based Auth](https://supabase.com/docs/guides/auth/passwords),

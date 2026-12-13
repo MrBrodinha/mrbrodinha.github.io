@@ -36,6 +36,7 @@ import {
   TUPLET_NAMES,
   eventTones,
   NOTE_VALUES,
+  NOTE_DURATIONS,
   pitchMidi,
   scoreSteps,
   totalTicks,
@@ -47,22 +48,23 @@ import type { MusicalKey } from '../../brodle/lib/musicGame';
 import type { Caret, EditorAction, NoteValue } from './sheetEditorModel';
 import './SheetEditor.css';
 const labels: Record<NoteValue, string> = {
-  'thirty-second': 'Thirty-second',
+  'thirty-second': 'Demisemiquaver (thirty-second)',
   sixteenth: 'Sixteenth',
   eighth: 'Eighth',
   quarter: 'Quarter',
   half: 'Half',
   whole: 'Whole',
 };
-type Props = { initialSession?: StudioSession; onSessionChange?: (session: StudioSession) => void; readOnly?: boolean; gameMelody?: boolean; labelledBy?: string; children?: ReactNode; backTo?: string; backLabel?: string };
+type Props = { initialSession?: StudioSession; onSessionChange?: (session: StudioSession) => void; readOnly?: boolean; gameMelody?: boolean; labelledBy?: string; children?: ReactNode; backTo?: string | null; backLabel?: string };
 export default function SheetEditor({ initialSession, onSessionChange, readOnly = false, gameMelody = false, labelledBy, children, backTo = '/testing', backLabel = 'Testing' }: Props = {}) {
   const [state, dispatch] = useReducer(scoreReducer, initialSession?.state, value => value ?? emptyScore()),
     now = useRef(state);
   now.current = state;
   const readOnlyNow = useRef(readOnly); readOnlyNow.current = readOnly;
   const [zoom, setZoom] = useState(1),
+    [hiddenStaffs, setHiddenStaffs] = useState<string[]>([]),
     [tipsDismissed, setTipsDismissed] = useState(false),
-    [panel, setPanel] = useState<'add-staff' | 'arpeggio' | 'tuplets' | null>(null),
+    [panel, setPanel] = useState<'add-staff' | 'arpeggio' | 'tuplets' | 'staffs' | null>(null),
     panelTrigger = useRef<HTMLButtonElement | null>(null),
     dismissedPointer = useRef<number | null>(null);
   const [codeText, setCodeText] = useState<string | null>(initialSession?.codeDraft ?? null),
@@ -85,6 +87,12 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     staff = score.staffs.find((s) => s.id === state.active)!,
     events = staff.events,
     ref = primary(state);
+  const visibleScore = useMemo(() => {
+    const staffs = score.staffs.filter(part => !hiddenStaffs.includes(part.id));
+    return staffs.length === score.staffs.length ? score : { ...score, staffs };
+  }, [score, hiddenStaffs]);
+  const staffNumbers = useMemo(() => Object.fromEntries(score.staffs.map((part, index) => [part.id, index + 1])), [score.staffs]);
+  const visibleStaff = visibleScore.staffs.find(part => part.id === state.active) ?? visibleScore.staffs[0];
   const invalidGameLayout = gameMelody && (score.staffs.length !== 1 || score.staffs[0].clef !== 'treble' || score.staffs[0].events.some(event=>eventTones(event).length>1));
   const selectedStaff = score.staffs.find((s) => s.id === (ref?.staffId ?? state.rest?.staffId));
   const selected = selectedStaff?.events.find(
@@ -123,7 +131,11 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     audio = usePianoAudio(steps, score.bpm, 'grand'),
     stopAudio = audio.stopAudio;
   const group = state.selection.length > 1;
-  const hasNotes = score.staffs.some((s) => s.events.some((e) => eventTones(e).length));
+  const hasNotes = visibleScore.staffs.some((s) => s.events.some((e) => eventTones(e).length));
+  useEffect(() => {
+    if (visibleStaff && visibleStaff.id !== state.active)
+      dispatch({ type: 'activate', staffId: visibleStaff.id });
+  }, [visibleStaff, state.active]);
   useEffect(() => stopAudio, [stopAudio]);
   useEffect(() => { onSessionChange?.({ state, codeDraft: codeText }); }, [state, codeText, onSessionChange]);
   useEffect(() => { if (readOnly) stopAudio(); }, [readOnly, stopAudio]);
@@ -151,7 +163,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     };
   }, [panel]);
   useEffect(() => {
-    if (panel !== 'arpeggio' && panel !== 'tuplets') return;
+    if (panel !== 'arpeggio' && panel !== 'tuplets' && panel !== 'staffs') return;
     const popup = toolsPopup.current, trigger = panelTrigger.current;
     const view = popup?.ownerDocument.defaultView;
     if (!popup || !trigger || !view) return;
@@ -159,6 +171,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
       if (!popup.isConnected || !trigger.isConnected) return;
       popup.style.position = 'fixed';
       popup.style.transform = 'none';
+      popup.style.right = 'auto';
       const anchor = trigger.getBoundingClientRect(), bounds = popup.getBoundingClientRect();
       const below = anchor.bottom + 8, above = anchor.top - bounds.height - 8;
       const preferred = below + bounds.height <= view.innerHeight - 12 ? below : above >= 12 ? above : below;
@@ -189,11 +202,23 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     invalidate();
   }
   function togglePanel(next: NonNullable<typeof panel>, trigger?: HTMLButtonElement) {
-    if (epochNow.current !== epoch || lockedNow.current)
+    if (epochNow.current !== epoch || (next !== 'staffs' && lockedNow.current) || propertyNow.current)
       return;
     panelTrigger.current = trigger ?? null;
     invalidate();
     setPanel(panel === next ? null : next);
+  }
+  function showStaff(staffId: string, shown: boolean) {
+    if (epochNow.current !== epoch || propertyNow.current || !now.current.score.staffs.some(part => part.id === staffId)) return;
+    const hidden = shown ? hiddenStaffs.filter(id => id !== staffId) : [...new Set([...hiddenStaffs, staffId])];
+    const visible = now.current.score.staffs.filter(part => !hidden.includes(part.id));
+    const active = visible.find(part => part.id === now.current.active) ?? visible[0];
+    const command: Action = active ? { type: 'activate', staffId: active.id } : { type: 'clear-selection' };
+    now.current = scoreReducer(now.current, command);
+    dispatch(command);
+    audio.stopAudio();
+    invalidate();
+    setHiddenStaffs(hidden);
   }
   function closePanel(focus = true) {
     invalidate();
@@ -385,6 +410,10 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
     if (state.mode === 'edit' && selectedPitch) part({ type: 'accidental', value });
     else interact({ type: 'entry-accidental', value: state.accidental === value ? 'key' : value });
   }
+  const staffActions = gameMelody ? undefined : <div className="studio-add-staff"><button type="button" className="studio-add-staff-button" data-studio-panel data-add-staff aria-label="Add staff" aria-haspopup="dialog" aria-expanded={panel === 'add-staff'} disabled={locked || score.staffs.length >= 4} onClick={event => togglePanel('add-staff', event.currentTarget)}>
+    <svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M2 5h18M2 9h18M2 13h11M2 17h11M2 21h11M20 13v10M15 18h10" /></svg>
+    <span>Add staff</span>
+  </button></div>;
   return (
     <main
       ref={root}
@@ -426,9 +455,16 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           event.ctrlKey ||
           event.metaKey ||
           event.altKey ||
-          target.closest('button,input,textarea,select,dialog,[contenteditable]:not([contenteditable="false"])')
+          target.closest('input,textarea,select,dialog,[contenteditable]:not([contenteditable="false"])')
         )
           return;
+        if (!event.shiftKey && !event.repeat && /^[1-6]$/.test(event.key)) {
+          if (locked || (state.mode === 'edit' && (!selected || group || selected.tuplet))) return;
+          event.preventDefault();
+          chooseValue(NOTE_DURATIONS[Number(event.key) - 1]);
+          return;
+        }
+        if (target.closest('button')) return;
         const mode =
           event.key.toLowerCase() === 'n'
             ? 'place'
@@ -470,7 +506,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
       }}
     >
       <header className="sheet-editor-heading">
-        <div className="studio-title"><Link to={backTo} className="sheet-editor-back"><BrodleIcon name="home" />{backLabel}</Link><h1>Melody Studio</h1></div>
+        <div className="studio-title">{backTo && <Link to={backTo} className="sheet-editor-back"><BrodleIcon name="home" />{backLabel}</Link>}<h1>Melody Studio</h1></div>
         {!onSessionChange && <span className="sheet-editor-eyebrow"><span aria-hidden="true" />Session only</span>}
         <StudioTutorial gameMelody={gameMelody} readOnly={readOnly} onOpen={() => { closePanel(false); audio.stopAudio(); }} />
       </header>
@@ -502,7 +538,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
             <button type="button" aria-label="Edit" aria-keyshortcuts="E" aria-pressed={state.mode === 'edit'} disabled={locked} onClick={() => switchMode('edit')}><BrodleIcon name="edit" />Edit</button>
           </div>
           <div className="sheet-editor-history studio-primary-actions" role="group" aria-label="Playback and history">
-            <button type="button" aria-label={audio.playing ? 'Stop audio' : 'Play score'} data-tooltip={audio.playing ? 'Stop audio' : 'Play score'} disabled={locked || (!hasNotes && !audio.playing)} onClick={() => { if (audio.playing) audio.stopAudio(); else if (!lockedNow.current && now.current.revision === state.revision && epochNow.current === epoch) void audio.playTimeline(performanceTimeline(score), 'testing-sheet-editor'); }}><BrodleIcon name={audio.playing ? 'stop' : 'play'} /><span>{audio.playing ? 'Stop' : 'Play'}</span></button>
+            <button type="button" aria-label={audio.playing ? 'Stop audio' : 'Play score'} data-tooltip={audio.playing ? 'Stop audio' : 'Play score'} disabled={locked || (!hasNotes && !audio.playing)} onClick={() => { if (audio.playing) audio.stopAudio(); else if (hasNotes && !lockedNow.current && now.current.revision === state.revision && epochNow.current === epoch) void audio.playTimeline(performanceTimeline(visibleScore), 'testing-sheet-editor'); }}><BrodleIcon name={audio.playing ? 'stop' : 'play'} /><span>{audio.playing ? 'Stop' : 'Play'}</span></button>
             <button type="button" aria-label="Undo" data-tooltip="Undo" disabled={locked || !state.past.length} onClick={() => change({ type: 'undo' })}><BrodleIcon name="undo" /><span>Undo</span></button>
             <button type="button" aria-label="Reset score" data-tooltip="Reset score" disabled={locked || isDefaultScore(score)} onClick={() => change({ type: 'reset' })}><BrodleIcon name="restart" /><span>Reset</span></button>
           </div>
@@ -517,7 +553,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
             <button type="button" aria-label="Rests" data-tooltip="Rests" aria-pressed={rhythmRest} disabled={locked || (state.mode === 'edit' && (!selected || group))} onClick={() => chooseKind('rest')}><RhythmSymbol duration="quarter" rest /></button>
           </div>
           <fieldset className="studio-duration-buttons" aria-label="Note value" disabled={locked || (state.mode === 'edit' && (!selected || group || Boolean(selected.tuplet)))}>
-            {NOTE_VALUES.map(value => <button key={value} type="button" aria-label={`${labels[value]}${rhythmRest ? ' rest' : ''}`} data-tooltip={`${labels[value]}${rhythmRest ? ' rest' : ''}`} aria-pressed={rhythmDuration === value} onClick={() => chooseValue(value)}><RhythmSymbol duration={value} rest={rhythmRest} /></button>)}
+            {NOTE_DURATIONS.map((value, index) => <button key={value} type="button" aria-label={`${labels[value]}${rhythmRest ? ' rest' : ''}`} data-tooltip={`${labels[value]}${rhythmRest ? ' rest' : ''} (${index + 1})`} aria-keyshortcuts={String(index + 1)} aria-pressed={rhythmDuration === value} onClick={() => chooseValue(value)}><RhythmSymbol duration={value} rest={rhythmRest} /><span className="studio-duration-key" aria-hidden="true">{index + 1}</span></button>)}
           </fieldset>
           <div
             className="sheet-editor-tools studio-accidentals"
@@ -555,11 +591,9 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
               type="button"
               disabled={
                 locked ||
+                rhythmDuration === 'thirty-second' ||
                 (state.mode === 'edit' &&
-                  (!selected ||
-                    group ||
-                    Boolean(selected.tuplet) ||
-                    selected.duration === 'thirty-second'))
+                  (!selected || group || Boolean(selected.tuplet)))
               }
               aria-label={state.mode === 'edit' ? 'Selected dotted' : 'Dotted entry'}
               data-tooltip="Dotted (.)"
@@ -662,6 +696,16 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
         <div className="sheet-editor-score-heading">
           <div className="studio-score-summary"><strong>{meterName(score.meter)}</strong><span>{totalTicks(events) / barTicks} {totalTicks(events) === barTicks ? 'measure' : 'measures'} · {score.staffs.length} {score.staffs.length === 1 ? 'staff' : 'staffs'}</span></div>
           <div className="studio-score-actions">
+            <div className="studio-staff-picker" data-studio-panel>
+              <button type="button" aria-label="Show staffs" aria-expanded={panel === 'staffs'} aria-controls="studio-staff-options" disabled={propertyOpen}
+                onClick={event => togglePanel('staffs', event.currentTarget)}>Staffs · {visibleScore.staffs.length}/{score.staffs.length}</button>
+              {panel === 'staffs' && <div ref={toolsPopup} id="studio-staff-options" className="studio-staff-options" role="group" aria-label="Visible staffs">
+                <h3>Show staffs</h3><p>Only shown staffs play with the score.</p>
+                {score.staffs.map((part, index) => <label key={part.id}><input type="checkbox" aria-label={`Show staff ${index + 1}`} checked={!hiddenStaffs.includes(part.id)}
+                  onChange={event => showStaff(part.id, event.target.checked)} /><span className="studio-staff-color" data-playback-staff={index + 1} aria-hidden="true" /><span>Staff {index + 1} · {part.clef[0].toUpperCase() + part.clef.slice(1)}</span></label>)}
+                <button type="button" onClick={() => closePanel()}>Done</button>
+              </div>}
+            </div>
             <button type="button" className="studio-icon-button studio-reverb-toggle" aria-label="Light reverb" aria-pressed={audio.reverb}
               data-tooltip={audio.reverb ? 'Light reverb · on' : 'Light reverb · off'} onClick={() => audio.setReverb(!audio.reverb)}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 4H2v16h3m14-16h3v16h-3M8 9a4 4 0 0 1 0 6m4-9a8 8 0 0 1 0 12" /></svg>
@@ -674,24 +718,22 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
 
           </div>
         </div>
-        {!invalidGameLayout && <EditableStaff
+        {!invalidGameLayout && visibleStaff && <EditableStaff
           zoom={zoom}
+          staffNumbers={staffNumbers}
+          playingNotes={audio.playing === 'testing-sheet-editor' ? audio.activeHighlights : undefined}
+          getPlaybackTime={audio.playing === 'testing-sheet-editor' ? audio.getPlaybackTime : undefined}
           fixedClef={gameMelody}
           allowChords={!gameMelody}
           entryKind={state.entryKind}
-          staffActions={gameMelody ? undefined : <div className="studio-add-staff"><button type="button" className="studio-add-staff-button" data-studio-panel data-add-staff aria-label="Add staff" aria-haspopup="dialog" aria-expanded={panel === 'add-staff'} disabled={locked || score.staffs.length >= 4} onClick={event => togglePanel('add-staff', event.currentTarget)}>
-            <svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-              <path d="M2 5h18M2 9h18M2 13h11M2 17h11M2 21h11M20 13v10M15 18h10" />
-            </svg>
-            <span>Add staff</span>
-          </button></div>}
+          staffActions={staffActions}
           onProperty={openProperty}
           onAddMeasure={() => { setPanel(null); change({ type: 'add-measure' }); }}
-          score={score}
-          activeStaffId={state.active}
+          score={visibleScore}
+          activeStaffId={visibleStaff.id}
           selection={state.selection}
           entryAccidental={state.accidental}
-          events={events}
+          events={visibleStaff.events}
           selectedId={selected?.id ?? null}
           selectedToneId={ref?.toneId ?? null}
           locked={locked}
@@ -736,6 +778,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
             )
           }
         />}
+        {!invalidGameLayout && !visibleStaff && <><p className="studio-hidden-staffs">No staffs shown. Open Staffs to choose what to display and play.</p><div className="score-inline-staff-actions" data-studio-panel>{staffActions}</div></>}
         <footer className="studio-score-footer">
           <span>
             {totalTicks(events) / barTicks}{' '}
@@ -745,6 +788,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           </span>
           <span className="studio-shortcuts">
             <kbd>N</kbd> Write <kbd>E</kbd> Edit <kbd>↕</kbd> Pitch
+            <span><kbd>1–6</kbd> Note value</span>
             <span><kbd>.</kbd> Toggle dotted notes or rests</span>
             {state.mode === 'place' ? (
               <>
@@ -767,8 +811,8 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           {audio.usingSynthFallback ? 'Grand piano couldn’t load. Using Synth as a backup.' : audio.audioError} You can keep editing the score.
         </p>
       )}
-      <StudioPiano audio={audio} locked={locked || invalidGameLayout} mode={state.mode} selectedPitches={selectedPitches(state)}
-        onNote={midi => { if (!lockedNow.current) change({ type: 'piano-note', midi, id: crypto.randomUUID() }, false); }} />
+      <StudioPiano audio={audio} locked={locked || invalidGameLayout || !visibleStaff} mode={state.mode} selectedPitches={selectedPitches(state)}
+        onNote={midi => { if (!lockedNow.current && visibleStaff && epochNow.current === epoch) change({ type: 'piano-note', midi, id: crypto.randomUUID() }, false); }} />
       <SheetCodeEditor
         expanded={codeExpanded}
         onExpandedChange={setCodeExpanded}
@@ -798,6 +842,7 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           <div>
             <h2>Keyboard entry</h2>
             <p id="sheet-editor-keyboard">
+              Keys 1–6 choose demisemiquaver, sixteenth, eighth, quarter, half and whole values.
               N selects Write and E selects Edit outside text fields. Period toggles the next-entry
               dot in Write and the selected event’s dot in Edit; T ties matching adjacent tones or removes that
               tie. In Edit, select a rest first, then open Tuplets and choose Duplet, Triplet or another preset to apply it. Clicking a rest only selects it. Write fills the resulting fixed slots.
@@ -814,8 +859,8 @@ export default function SheetEditor({ initialSession, onSessionChange, readOnly 
           </div>
           <p className="sheet-editor-limit">
             Pointer entry: Treble F3–F6, Bass F1–F6, Alto G2–F6, Tenor E2–F6. Code/arrows: MIDI 0–127. Four staffs, {MAX_EVENTS} events
-            per staff including rests, eight tones per chord. The score wraps into rows with normal
-            page scrolling. {onSessionChange ? 'Both melodies are backed up by Studio; reloading starts a fresh Undo history.' : 'Leaving/reloading resets this transient sketch.'}
+            per staff including rests, eight tones per chord. Each part stays on one line; scroll
+            horizontally to reach later measures. {onSessionChange ? 'Both melodies are backed up by Studio; reloading starts a fresh Undo history.' : 'Leaving/reloading resets this transient sketch.'}
           </p>
         </aside>
       </details>

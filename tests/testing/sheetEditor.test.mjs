@@ -8,7 +8,7 @@ const host = await import(hostUrl);
 const dependenciesUrl = moduleUrl(`
   export const calls = [];
   export const audio = { reverb:false, setReverb: value=>{audio.reverb=value;calls.push(['reverb',value]);}, sound: 'synth', playing: null, audioError: '',
-    pressedNotes: new Set(), startNote: (...args) => {calls.push(['start',...args]);return Promise.resolve();}, releaseNote: (...args) => calls.push(['release',...args]),
+    pressedNotes: new Set(), activeHighlights: new Set(), getPlaybackTime:()=>0, startNote: (...args) => {calls.push(['start',...args]);return Promise.resolve();}, releaseNote: (...args) => calls.push(['release',...args]),
     stopAudio: () => calls.push(['stop']),
     playTimeline: (...args) => { calls.push(['timeline', ...args]); return Promise.resolve(); },
     playArrangement: (...args) => { calls.push(['arrangement', ...args]); return Promise.resolve(); },
@@ -30,7 +30,7 @@ const text = node => Array.isArray(node) ? node.map(text).join('') : typeof node
 
 function mount(t, props = {}) {
   host.reset(); dependencies.calls.length = 0;
-  Object.assign(dependencies.audio, { reverb:false, sound: 'synth', playing: null, audioError: '' });
+  Object.assign(dependencies.audio, { reverb:false, sound: 'synth', playing: null, audioError: '', activeHighlights: new Set() });
   const originals = new Map(['document', 'localStorage', 'sessionStorage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { title: 'Original title' } });
   for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, name, { configurable: true, get() { assert.fail(`The experimental page accessed ${name}`); } });
@@ -91,6 +91,52 @@ const codeEditor=page=>page.nodes().find(node=>typeof node.props?.onApply==='fun
 const code=codeEditor;
 const note=(page,midi)=>page.staff().events.find(event=>event.midi===midi);
 const pianoKey=(page,midi)=>{page.nodes().find(n=>n.props?.audio&&typeof n.props.onNote==='function').props.onNote(midi);page.render();};
+const staffVisibility=(page,index,shown)=>{
+ if(!page.nodes().some(n=>n.props?.['aria-label']==='Visible staffs')){page.button('Show staffs').onClick({currentTarget:{focus(){}}});page.render();}
+ field(page,`Show staff ${index}`).onChange({target:{checked:shown}});page.render();
+};
+test('staff picker filters the sheet and playback together while preserving hidden music and history',t=>{
+ const page=mount(t);pianoKey(page,60);page.button('Add staff').onClick();page.render();pianoKey(page,48);
+ const original=page.staff().score,source=code(page).value,oldPlay=page.button('Play score').onClick;
+ const undo=page.button('Undo').disabled,staffIds=original.staffs.map(part=>part.id);
+ staffVisibility(page,1,false);
+ assert.deepEqual(page.staff().score.staffs.map(part=>part.id),[staffIds[1]]);assert.equal(page.staff().activeStaffId,staffIds[1]);
+ assert.equal(page.staff().staffNumbers[staffIds[1]],2);assert.equal(code(page).value,source);assert.equal(page.button('Undo').disabled,undo);
+ const played=()=>dependencies.calls.filter(call=>call[0]==='timeline'&&call[2]==='testing-sheet-editor');
+ oldPlay();assert.equal(played().length,0,'stale playback cannot include a hidden staff');
+ page.button('Play score').onClick();assert.deepEqual(played().at(-1)[1].events.map(event=>event.midi),[48]);
+ assert.deepEqual(played().at(-1)[1].highlights.map(mark=>JSON.parse(mark.id)[0]),[staffIds[1]]);
+ const stops=dependencies.calls.filter(call=>call[0]==='stop').length;
+ staffVisibility(page,2,false);assert.equal(page.nodes().some(n=>typeof n.props?.onPlace==='function'),false);
+ assert.equal(page.button('Play score').disabled,true);page.button('Play score').onClick();assert.equal(played().length,1);
+ assert.ok(dependencies.calls.filter(call=>call[0]==='stop').length>stops);assert.equal(code(page).value,source);
+ staffVisibility(page,1,true);assert.equal(page.staff().activeStaffId,staffIds[0]);
+ page.button('Play score').onClick();assert.deepEqual(played().at(-1)[1].events.map(event=>event.midi),[60]);
+ staffVisibility(page,2,true);assert.equal(page.staff().score,original);assert.equal(code(page).value,source);
+ page.button('Play score').onClick();assert.deepEqual(played().at(-1)[1].events.map(event=>event.midi),[60,48]);
+});
+
+test('staff visibility works with pending code and read-only views without changing either draft',t=>{
+ const props={},page=mount(t,props);page.button('Add staff').onClick();page.render();
+ const source=code(page).value;code(page).onChange('// pending\n'+source);page.render();
+ staffVisibility(page,1,false);assert.equal(code(page).value,'// pending\n'+source);assert.equal(page.staff().score.staffs.length,1);
+ assert.equal(page.staff().locked,true);code(page).onReset();page.render();props.readOnly=true;page.render();
+ staffVisibility(page,1,true);assert.equal(page.staff().score.staffs.length,2);assert.equal(code(page).value,source);
+});
+
+test('score playback forwards timed note identities to the sheet and excludes piano/entry auditions',t=>{
+ const page=mount(t);pianoKey(page,60);page.button('Play score').onClick();
+ const timeline=dependencies.calls.filter(call=>call[0]==='timeline'&&call[2]==='testing-sheet-editor').at(-1)[1];
+ assert.equal(timeline.highlights.length,1);const mark=timeline.highlights[0],event=note(page,60);
+ assert.deepEqual(JSON.parse(mark.id),[page.staff().score.staffs[0].id,event.id,model.eventTones(event)[0].id]);
+ dependencies.audio.activeHighlights=new Set([mark.id]);dependencies.audio.playing='testing-sheet-editor';page.render();
+ assert.deepEqual([...page.staff().playingNotes],[mark.id]);
+ assert.equal(page.staff().getPlaybackTime,dependencies.audio.getPlaybackTime);
+ dependencies.audio.playing='testing-sheet-editor-entry';page.render();assert.equal(page.staff().playingNotes,undefined);
+ assert.equal(page.staff().getPlaybackTime,undefined);
+ dependencies.audio.playing=null;dependencies.audio.activeHighlights=new Set();page.render();assert.equal(page.staff().playingNotes,undefined);
+});
+
 const choose=(page,id)=>{page.button('Edit notes').onClick();page.render();page.staff().onSelect(id);page.render();};
 test('Swing lives in Tempo and applies with BPM and beat as one undoable change', t => {
  const page=mount(t),before=page.staff().score;
@@ -174,7 +220,7 @@ test('initial silence does not play; edits/modes/Stop/unmount retain audio clean
 test('audio failure still allows editing and synth fallback; palette remains shortest to longest',t=>{
  const page=mount(t);dependencies.audio.audioError='Sound unavailable';dependencies.audio.sound='grand';page.render();assert.ok(page.nodes().some(n=>n.props?.role==='alert'&&text(n).includes('keep editing')));
  page.button('Notes').onClick();page.render();
- const palette=page.nodes().find(n=>n.props?.['aria-label']==='Note value');assert.deepEqual(flatten(palette).filter(n=>n.type==='button').map(n=>n.props['aria-label']),['Sixteenth','Eighth','Quarter','Half','Whole']);
+ const palette=page.nodes().find(n=>n.props?.['aria-label']==='Note value');assert.deepEqual(flatten(palette).filter(n=>n.type==='button').map(n=>n.props['aria-label']),['Demisemiquaver (thirty-second)','Sixteenth','Eighth','Quarter','Half','Whole']);
  assert.equal(page.nodes().some(n=>n.type==='button'&&text(n)==='Use Synth'),false);assert.equal(dependencies.calls.filter(c=>c[0]==='configuration').at(-1)[3],'grand');
 });
 
@@ -184,6 +230,44 @@ const keyboard=(page,key,extra={})=>{
  const event={key,nativeEvent:{isComposing:false},target:{closest:()=>null},preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra};
  main(page).props.onKeyDown(event);page.render();return event;
 };
+test('number keys select six durations and demisemiquaver notes and rests keep exact timing',t=>{
+ const page=mount(t),initial=page.staff().score;
+ for(const [index,duration] of ['thirty-second','sixteenth','eighth','quarter','half','whole'].entries()){
+  assert.equal(keyboard(page,String(index+1)).prevented,true);assert.equal(page.staff().duration,duration);assert.equal(page.staff().score,initial);
+ }
+ page.button('Dotted entry').onClick();page.render();
+ page.button('Demisemiquaver').onClick();page.render();
+ assert.equal(page.staff().duration,'thirty-second');assert.equal(page.staff().dotted,false);assert.equal(page.button('Dotted entry').disabled,true);
+ keyboard(page,'.');assert.equal(page.staff().dotted,false);
+ page.staff().onPlace({tick:0,pitch:60});page.render();assert.equal(note(page,60).duration,'thirty-second');assert.equal(page.staff().caret.tick,model.TICKS_PER_BEAT/8);
+ assert.equal(auditions().at(-1)[1].events[0].duration,.0625);
+ page.button('Rests').onClick();page.render();page.staff().onPlace({tick:model.TICKS_PER_BEAT/8,pitch:60});page.render();
+ const rest=page.staff().events[1];assert.equal(rest.midi,null);assert.equal(rest.duration,'thirty-second');assert.equal(rest.authored,true);
+ assert.ok(code(page).value.includes('"duration":"thirty-second"'));
+ const before=page.staff().score;choose(page,note(page,60).id);keyboard(page,'4');assert.equal(note(page,60).duration,'quarter');
+ keyboard(page,'1');assert.equal(note(page,60).duration,'thirty-second');
+ page.button('Undo').onClick();page.render();assert.equal(note(page,60).duration,'quarter');
+ page.button('Undo').onClick();page.render();assert.deepEqual(page.staff().score,before);
+ choose(page,rest.id);keyboard(page,'3');assert.equal(page.staff().events.find(e=>e.id===rest.id).duration,'eighth');
+ keyboard(page,'1');assert.equal(page.staff().events.find(e=>e.id===rest.id).duration,'thirty-second');
+});
+
+test('duration shortcuts work from toolbar buttons and respect native fields, modifiers and score locks',t=>{
+ const page=mount(t);
+ keyboard(page,'1',{target:{closest:selector=>selector==='button'?{}:null}});assert.equal(page.staff().duration,'thirty-second');
+ for(const extra of [{repeat:true},{shiftKey:true},{ctrlKey:true},{metaKey:true},{altKey:true},{defaultPrevented:true},{nativeEvent:{isComposing:true}},
+  ...['input','textarea','select','dialog','contenteditable'].map(tag=>({target:{closest:selector=>selector.includes(tag)?{}:null}}))]){
+  keyboard(page,'6',extra);assert.equal(page.staff().duration,'thirty-second');
+ }
+ for(const key of ['0','7','9']){keyboard(page,key);assert.equal(page.staff().duration,'thirty-second');}
+ code(page).onChange('// pending\n'+code(page).value);page.render();keyboard(page,'6');assert.equal(page.staff().duration,'thirty-second');
+});
+
+test('duration shortcuts preserve read-only sessions',t=>{
+ const page=mount(t,{readOnly:true}),initial=page.staff().score;
+ keyboard(page,'1');assert.equal(page.staff().duration,'quarter');assert.equal(page.staff().score,initial);
+});
+
 test('accepted entry auditions once, caps only preview time and leaves full Play available',t=>{
  const page=mount(t);assert.equal(auditions().length,0);
  page.button('Whole').onClick();page.render();const duplicate=page.staff().onPlace;
@@ -396,12 +480,12 @@ test('workspace length is derived from logical score capacity and simultaneous p
  page.button('Add staff').onClick();page.render();assert.match(footer(),/2 measures · 8 beats · 2 parts/);page.button('Edit notes').onClick();page.render();assert.match(footer(),/Del\s*Delete/);assert.doesNotMatch(footer(),/Enter\s*Place/);
 });
 
-test('toolbar exposes five glyph durations, three accidentals and direct expression controls',t=>{
+test('toolbar exposes six numbered glyph durations, three accidentals and direct expression controls',t=>{
  const page=mount(t),accidentals=flatten(page.nodes().find(n=>n.props?.['aria-label']==='Accidentals')).filter(n=>n.type==='button');
  assert.deepEqual(accidentals.map(n=>n.props['aria-label']),['Sharp','Flat','Natural']);assert.equal(page.button('Natural')['aria-pressed'],false);
  page.button('Natural').onClick();page.render();assert.equal(page.staff().entryAccidental,0);assert.equal(page.nodes().some(n=>n.props?.['aria-label']==='More'),false);assert.equal(page.button('Tie').disabled,true);assert.equal(page.button('Arpeggio').disabled,true);
  assert.ok(page.nodes().some(n=>text(n).includes('Toggle dotted notes or rests')));
- for(const name of ['Notes','Rests']) {page.button(name).onClick();page.render();const values=flatten(page.nodes().find(n=>n.props?.['aria-label']==='Note value')).filter(n=>n.type==='button');assert.equal(values.length,5);for(const value of values){assert.equal(text(value),'');assert.ok(value.props['aria-label']);assert.ok(value.props['data-tooltip']);}}
+ for(const name of ['Notes','Rests']) {page.button(name).onClick();page.render();const values=flatten(page.nodes().find(n=>n.props?.['aria-label']==='Note value')).filter(n=>n.type==='button');assert.equal(values.length,6);for(const [index,value] of values.entries()){assert.equal(text(value),String(index+1));assert.equal(value.props['aria-keyshortcuts'],String(index+1));assert.ok(value.props['aria-label']);assert.ok(value.props['data-tooltip']);}}
  assert.equal(page.nodes().some(n=>['View settings','Entry settings'].includes(n.props?.['aria-label'])),false);
  const command=page.nodes().find(n=>n.props?.className==='studio-command-row');assert.equal(flatten(command).filter(n=>n.type==='button').length,5);assert.equal(page.nodes().some(node=>node.props?.['aria-label']==='Swing eighths'),false);
 });

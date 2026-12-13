@@ -62,9 +62,9 @@ const officialUrl = await sourceUrl('src/components/brodle/creator/MelodyStudioP
   }), './melodyComposer': composerUrl,
 });
 const { default: OfficialMelodyStudio } = await import(officialUrl);
-const accountUrl = await sourceUrl('src/auth/AccountControls.tsx', { './authContext': stateUrl });
+const accountUrl = await sourceUrl('src/auth/AccountControls.tsx', { './authContext': stateUrl, './authUtils': await sourceUrl('src/auth/authUtils.ts') });
 const brodleHeaderUrl = await sourceUrl('src/components/brodle/components/BrodleSiteHeader.tsx', { '../../../auth/AccountControls': accountUrl, './BrodleIcon': stateUrl });
-const headerUrl = await sourceUrl('src/components/layout/SiteHeader.tsx', { '../../auth/AccountControls': accountUrl, '../brodle/components/BrodleSiteHeader': brodleHeaderUrl });
+const headerUrl = await sourceUrl('src/components/layout/SiteHeader.tsx', { '../../auth/AccountControls': accountUrl, '../../auth/authContext': stateUrl, '../brodle/components/BrodleSiteHeader': brodleHeaderUrl });
 const navigationUrl = await sourceUrl('src/components/brodle/components/BrodleNavigation.tsx', { '../../../auth/authContext': stateUrl, '../hooks/useBrodleAdmin': stateUrl });
 const sidebarUrl = await sourceUrl('src/components/brodle/components/BrodleSideMenu.tsx', { './BrodleIcon': stateUrl, './BrodleNavigation': navigationUrl });
 const { default: SiteLayout } = await import(await sourceUrl('src/components/layout/SiteLayout.tsx', {
@@ -116,6 +116,38 @@ function access(user, admin = false, loading = false, error = null, authLoading 
   state.admin = { admin, loading, error };
 }
 
+test('homepage account actions are in the graph while other pages keep their header controls', t => {
+  const original = { auth: state.auth, admin: state.admin };
+  t.after(() => Object.assign(state, original));
+  const layout = path => renderToStaticMarkup(React.createElement(StaticRouter, { location: path }, React.createElement(SiteLayout, null, 'Page content')));
+  for (const user of [null, confirmedAdmin]) {
+    access(user);
+    assert.doesNotMatch(layout('/'), /aria-label="Account"|href="\/(login|signup)|>Log out<|>Profile</);
+  }
+  access(null);
+  const otherPage = layout('/energy-drinks');
+  assert.doesNotMatch(otherPage, /site-layout-light|account-controls-light/);
+  assert.match(otherPage, /class="site-header site-header-branded"/);
+  assert.match(otherPage, /aria-label="Energy Drink Rater home"/);
+  assert.match(otherPage, /href="\/energy-drinks"/);
+  assert.match(otherPage, /class="site-brand-icon" src="\/logos\/drinks_rater_logo.png"/);
+  assert.match(otherPage, /Explore every flavour and compare community reviews/);
+  assert.doesNotMatch(layout('/login'), /site-header-branded|site-page-brand/);
+  assert.match(otherPage, /aria-label="Account"/);
+  assert.match(otherPage, /href="\/login\?next=%2Fenergy-drinks"/);
+  assert.match(otherPage, /href="\/signup\?next=%2Fenergy-drinks"/);
+  for (const path of ['/energy-drinks?brand=Monster', '/brodle', '/brodle/create', '/brodle/create/classic', '/brodle/melodies', '/brodle/admin', '/testing', '/account', '/forgot-password', '/crazy-wildlife']) {
+    const html = layout(path);
+    assert.equal((html.match(/aria-label="Account"/g) ?? []).length, 1, path);
+    assert.equal((html.match(/href="\/login\?/g) ?? []).length, 1, path);
+    assert.equal((html.match(/href="\/signup\?/g) ?? []).length, 1, path);
+  }
+  assert.doesNotMatch(layout('/login'), /href="\/login\?/);
+  assert.match(layout('/login'), /href="\/signup\?/);
+  assert.doesNotMatch(layout('/signup'), /href="\/signup\?/);
+  assert.match(layout('/signup'), /href="\/login\?/);
+});
+
 test('the real testing routes expose the experiment hub only to authorized accounts', () => {
   access(confirmedAdmin, true);
   for (const path of ['/testing', '/testing/']) {
@@ -134,7 +166,8 @@ test('guest direct visits never render hub, unknown-page content, or a future ex
   for (const path of ['/testing', '/testing/', '/testing/unknown', '/testing/probe', '/testing/sheet-editor']) {
     const html = render(path);
     assert.match(html, /Administrator access required/);
-    assert.match(html, /href="\/login\?next=%2Ftesting"/);
+    assert.match(html, /Log in with an administrator account/);
+    assert.doesNotMatch(html, /href="\/(login|signup)/);
     assert.match(html, /href="\/"/);
     assert.equal(protectedRenders, 0);
   }
@@ -213,6 +246,7 @@ test('official Create renders Studio for guests and ordinary authors inside the 
       React.createElement(SiteLayout, null, React.createElement(OfficialRoute))));
     assert.match(html, /official-melody-studio/);
     assert.match(html, /<h1>Melody Studio<\/h1>/);
+    assert.doesNotMatch(html, /class="sheet-editor-back"/);
     assert.match(html, /role="tablist"/);
     assert.match(html, /aria-label="Brodle navigation"/);
     assert.match(html, /brodle-site-header/);
@@ -220,8 +254,16 @@ test('official Create renders Studio for guests and ordinary authors inside the 
     assert.doesNotMatch(html, /href="\/brodle\/tutorial"|hands-on example/);
     assert.equal((html.match(/aria-label="Account"/g) ?? []).length, 1);
     assert.doesNotMatch(html, /Administrator access required/);
-    if (user) { assert.match(html, />Log out<\/button>/); assert.match(html, /href="\/account"[^>]*>Profile/); }
-    else assert.match(html, /href="\/login\?next=%2Fbrodle%2Fcreate"/);
+    if (user) {
+      assert.match(html, />Log out<\/button>/); assert.match(html, /href="\/account"[^>]*>Profile/);
+      assert.match(html, />Save now<\/button>/);
+      assert.doesNotMatch(html, /Only logged-in users can save/);
+    } else {
+      assert.match(html, /href="\/login\?next=%2Fbrodle%2Fcreate"/);
+      assert.match(html, /<span class="studio-save-help">Only logged-in users can save melodies to their account\.<\/span>/);
+      assert.match(html, /Draft saved in this browser/);
+      assert.doesNotMatch(html, /Log in to save to your account|>Save now<\/button>/);
+    }
   }
 });
 

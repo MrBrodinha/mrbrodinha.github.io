@@ -1,6 +1,12 @@
 .site-layout {
   --site-bg: #0f111a; --site-surface: #1a1d28; --site-border: #2a2e3f;
   --site-text: #cbd5e1; --site-muted: #94a3b8; --site-accent: #c4b5fd;
+  --site-text-strong: #f8fafc; --site-field: #11141e; --site-control-border: #3b4055;
+  --site-button-bg: #262131; --site-button-border: #4a415e; --site-button-text: #d8c9ed;
+  --site-button-hover: #332a42; --site-accent-soft: #c4b5fd14;
+  --site-accent-hover: #d6cbff; --site-on-accent: #211733;
+  --site-danger: #fda4af; --site-success: #a7f3d0;
+  color-scheme: dark;
   display: flex; flex-direction: column; min-height: 100svh; background: var(--site-bg); color: var(--site-text);
 }
 .site-layout-light { --site-bg: #f4f6fb; --site-surface: #fff; --site-border: #dbe1ee; --site-text: #213253; --site-muted: #596b88; --site-accent: #324f97; }
@@ -10,23 +16,27 @@
 .site-home-link:hover { color: var(--site-accent); }
 .site-home-link span { font-size: 1.1rem; }
 .site-header .account-controls { grid-column: 3; grid-row: 1; justify-self: end; justify-content: flex-end; gap: 7px; min-width: 0; text-align: right; }
-.site-header .account-controls :is(a, button) { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; }
+.site-header .account-controls :is(a, button) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
 .site-header .account-controls > [role='alert'] { overflow-wrap: anywhere; }
+/* App identity follows the centered header used by Brodle. */
+.site-header.site-header-branded { padding: 22px 24px; }
+.site-header-branded .site-header-inner { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); width: min(1120px, 100%); gap: 16px; }
+.site-header-branded .account-controls { align-self: start; }
+.site-page-brand { grid-column: 2; grid-row: 1; min-width: 0; text-align: center; }
+.site-page-brand > a { display: inline-flex; align-items: center; justify-content: center; gap: 12px; max-width: 100%; color: var(--site-text-strong); text-decoration: none; font-size: 1.9rem; font-weight: 800; line-height: 1.15; letter-spacing: -.045em; }
+.site-page-brand p { margin: 8px 0 0; color: var(--site-muted); font-size: .8rem; line-height: 1.5; }
+.site-brand-mark { display: grid; flex-shrink: 0; place-items: center; width: 46px; height: 46px; border: 1px solid #40375c; border-radius: 13px; background: #262139; }
+.site-brand-icon { display: block; width: 30px; height: 30px; object-fit: contain; }
 .site-header .brodle-library-nav { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
 .site-header .brodle-library-nav a { display: inline-flex; align-items: center; min-height: 36px; padding: 8px 10px; border-radius: 8px; color: var(--site-muted); font-size: .74rem; line-height: 1.4; text-decoration: none; }
 .site-header .brodle-library-nav a:hover, .site-header .brodle-library-nav a[aria-current='page'] { background: #c4b5fd14; color: var(--site-accent); }
 .site-header .brodle-library-nav .new-melody-link { color: var(--site-accent); }
 .site-content { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .site-content > :is(.home-page, .mvg-page, .auth-page, .redbull-page, .brodle-page, .route-loading, .wildlife-page) { min-height: 0; flex: 1; }
-.site-content > .home-page { min-height: 420px; }
+.site-content > .home-page { min-height: min-content; }
 .site-content > .auth-page { padding-block: 42px; }
 .site-footer { margin-top: auto; padding: 22px 24px; border-top: 1px solid var(--site-border); background: var(--site-bg); color: var(--site-muted); }
 .site-footer-inner { width: min(1120px, 100%); margin-inline: auto; }
-.site-footer-branding { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 24px; }
-.site-footer-brand { display: inline-flex; align-items: center; gap: 11px; color: var(--site-text); font-size: .8rem; font-weight: 650; text-decoration: none; }
-.site-footer-face { display: block; flex-shrink: 0; object-fit: contain; }
-.site-github-link { display: inline-flex; align-items: center; gap: 6px; padding: 8px 11px; border: 1px solid var(--site-border); border-radius: 8px; color: var(--site-muted); font-size: .74rem; text-decoration: none; }
-.site-github-link:hover { border-color: var(--site-accent); color: var(--site-accent); }
 .site-music-credits { max-width: 860px; margin: 16px auto 0; font-size: .64rem; line-height: 1.9; text-align: center; }
 .site-music-credits a { color: inherit; text-decoration-color: #94a3b855; text-underline-offset: 3px; }
 .site-music-credits a:hover { color: var(--site-accent); }
@@ -34,12 +44,24 @@
 .wildlife-page { display: grid; align-items: center; width: min(1280px, 100%); padding: 24px; margin-inline: auto; }
 .wildlife-player { display: block; width: 100%; height: min(76vh, 780px); border: 1px solid var(--site-border); border-radius: 14px; background: #231f20; }
 @media (max-width: 900px) {
+  .site-header-branded .site-header-inner { grid-template-columns: minmax(0, 1fr) auto; }
+  .site-header-branded .site-header-inner > .account-controls { grid-column: 2; grid-row: 1; }
+  .site-page-brand { grid-column: 1 / -1; grid-row: 2; }
   .site-header .brodle-library-nav { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 600px) {
+  .site-header.site-header-branded { padding: 16px 12px; }
+  .site-header-branded .site-header-inner { gap: 12px 8px; }
+  .site-page-brand > a { gap: 9px; font-size: 1.5rem; }
+  .site-brand-mark { width: 36px; height: 36px; border-radius: 10px; }
+  .site-brand-icon { width: 24px; height: 24px; }
+  .site-page-brand p { font-size: .7rem; }
 }
 @media (max-width: 700px) {
   .site-header { padding: 14px 18px; }
   .site-header-inner { gap: 12px; }
   .site-header .account-controls { max-width: 160px; }
+  .site-header .account-controls :is(a, button) { padding-inline: 10px; }
   .site-header .brodle-library-nav a { padding-inline: 9px; }
   .site-footer { padding: 18px; }
 }
@@ -47,4 +69,11 @@
 /* One quiet graph surface across the homepage and shared chrome. */
 .site-layout-home { --site-bg: #1c1b20; --site-text: #e4daf6; --site-muted: #bab5c5; --site-accent: #c4b5fd; }
 .site-layout-home .site-header, .site-layout-home .site-footer { background: transparent; border-color: transparent; }
-.site-layout-home .account-controls :is(a,button), .site-layout-home .site-github-link { background: #242229; border-color: #45414f; color: #e4daf6; }
+.site-layout-home .account-controls :is(a,button) { background: #242229; border-color: #45414f; color: #e4daf6; }
+
+/* Account controls float above the homepage graph without taking screen space. */
+.site-layout-home { position: relative; }
+.site-layout-home .site-footer { flex-shrink: 0; padding-block: 12px; }
+.site-layout-home .site-music-credits { margin-top: 0; }
+.site-layout-home .site-header { position: absolute; inset: 0 0 auto; z-index: 10; pointer-events: none; }
+.site-layout-home .site-header .account-controls { pointer-events: auto; }

@@ -45,7 +45,7 @@ function MyMelodies() {
     finally { setDeleting(''); }
   }
   return <LibraryShell title="My melodies" intro="Your drafts, submissions, and reviewed melodies.">
-    {authLoading ? <p role="status">Restoring your account…</p> : !user ? <section className="brodle-panel"><p className="library-muted">Log in to save and manage your melodies.</p><Link className="creator-link" to="/login?next=%2Fbrodle%2Fmelodies">Log in / Sign up</Link></section> : <>
+    {authLoading ? <p role="status">Restoring your account…</p> : !user ? <section className="brodle-panel"><p className="library-muted">Only logged-in users can view and manage their saved melodies.</p></section> : <>
       <section className="brodle-panel library-toolbar" aria-label="Melody library controls"><div className="library-toolbar-actions"><button className="library-button library-button--quiet" disabled={loading || Boolean(deleting)} onClick={() => void load()}><BrodleIcon name="restart" />Refresh</button></div>
         <div className="library-sound-controls"><PianoControls audio={audio} naming={naming} onNaming={setNaming} /></div></section>
       {error && <p className="progress-error" role="alert">{error}</p>}

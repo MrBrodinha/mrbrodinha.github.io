@@ -1,10 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import abcjs from 'abcjs';
+import AbstractEngraver from 'abcjs/src/write/creation/abstract-engraver.js';
+import performLayout from 'abcjs/src/write/layout/layout.js';
 import {model as m,layout,notation,parseSheetCode,sheetEditorCode,victoryUrl} from './sheetEditorModules.mjs';
 const {restoreVictoryNotes}=await import(victoryUrl);
 const imported=steps=>m.editorReducer(m.emptyEditor(),{type:'replace-score',steps,seed:'wide'});
 const codeFor=steps=>`const BPM=120;const KEY='C';const TIME_SIGNATURE='4/4';const MELODY=${JSON.stringify(steps)};`;
+
+function engravedBounds(events,padding,grid=false){
+ const built=notation.sheetNotation(events),tune=built.afterParsing(abcjs.parseOnly(built.abc)[0]);
+ const text={updateFonts(){},baselineToCenter(){return 0;},calc(){return {width:8,height:12};},attr(){return {};}};
+ const engraver=new AbstractEngraver(text,0,{});engraver.setStemHeight(36);
+ const group=engraver.createABCLine(tune.lines.find(line=>line.staff).staff,null,0);
+ tune.lines.find(line=>line.staff).staffGroup=group;
+ const width=m.totalTicks(events)/m.MEASURE_TICKS*140;
+ performLayout({padding:{left:16,right:16},minPadding:padding,spacing:{systemStaffSeparation:64,staffTopMargin:10,vocal:10}},
+  tune,width,30,false,grid?{minPadding:padding,minWidth:width,align:'left'}:undefined);
+ const notes=group.voices[0].children.filter(note=>note.type==='note'||note.type==='rest');
+ return {group,notes,bounds:notes.map((note,index)=>({row:0,start:index,left:note.x+note.extraw,right:note.x+note.w,rest:note.type==='rest'}))};
+}
+
+test('real engraving keeps accidental-heavy tuplets separated and their stems attached',()=>{
+ for(const [countText,inTimeOf] of Object.entries(m.TUPLET_RATIOS)){
+  const count=Number(countText),steps=Array.from({length:count},(_,index)=>({midi:[61,60,62,63,64,65,66,67][index],duration:'sixteenth',
+   tuplet:{id:'collision-'+count,count,inTimeOf,index:index+1}}));
+  const rests=[];let remaining=4-inTimeOf/4;
+  while(remaining){const beats=[2,1,.5,.25].find(value=>value<=remaining);rests.push({midi:null,beats});remaining-=beats;}
+  const events=imported([...steps,...rests]).events;assert.equal(events.filter(event=>event.tuplet).length,count);
+  let padding=2,result=engravedBounds(events,padding);
+  if(count===3)assert.ok(layout.notePaddingForBounds(engravedBounds(events,padding,true).bounds,padding)>padding,'reproduce the old compact-grid triplet collision');
+  for(let attempt=0;attempt<6;attempt++){
+   const next=layout.notePaddingForBounds(result.bounds,padding);if(next===padding)break;
+   padding=next;result=engravedBounds(events,padding);
+  }
+  assert.equal(layout.notePaddingForBounds(result.bounds,padding),padding);
+  result.bounds.slice(1).forEach((bounds,index)=>assert.ok(bounds.left-result.bounds[index].right >= (bounds.rest ? .5 : 2.5)));
+  assert.ok(Math.abs(result.notes.reduce((sum,note)=>sum+note.duration,0)-1)<1e-8,'zero ABC spacers must not add hidden beats');
+  for(const note of result.notes.filter(note=>note.type==='note'))for(const stem of note.children.filter(child=>child.type==='stem')){
+   assert.ok(note.heads.some(head=>Math.abs(stem.x-head.x)<1||Math.abs(stem.x-(head.x+head.w))<1));
+  }
+ }
+});
+
+test('a later dense measure does not stretch an earlier simple measure',()=>{
+ const events=imported([
+  ...Array.from({length:8},(_,index)=>({midi:60+index%5,duration:'eighth'})),
+  ...Array.from({length:32},(_,index)=>({midi:60+index%5,duration:'thirty-second'})),
+ ]).events;
+ const before=JSON.stringify(events),firstBarWidth=result=>result.group.voices[0].children.find(note=>note.type==='bar').x-result.notes[0].x;
+ const old=engravedBounds(events,2,true),compact=engravedBounds(events,2);
+ assert.ok(firstBarWidth(old)>300,'reproduce score-wide grid inflation');
+ assert.ok(firstBarWidth(compact)<220);assert.ok(firstBarWidth(compact)<firstBarWidth(old)*.7);
+ assert.equal(JSON.stringify(events),before);
+});
 
 test('default F3–F6 pointer geometry stays anchored to E4 independently of full MIDI limits',()=>{
  const geometry={left:100,right:600,bottom:300,step:5};

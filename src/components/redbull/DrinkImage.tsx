@@ -24,5 +24,5 @@ export default function DrinkImage({ drink }: { drink: RedbullDrink }) {
     observer.observe(container.current);
     return () => { active = false; observer.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [drink.image_path, drink.image_url]);
-  return <div ref={container} className="drink-visual">{url && !failed ? <img className="drink-image" src={url} alt={drink.name} loading="lazy" onError={() => setFailed(true)} /> : <span className="drink-image-placeholder">{failed ? 'Image unavailable' : 'Red Bull'}</span>}</div>;
+  return <div ref={container} className="drink-visual">{url && !failed ? <img className="drink-image" src={url} alt={drink.name} loading="lazy" decoding="async" onError={() => setFailed(true)} /> : <span className="drink-image-placeholder">{failed ? 'Image unavailable' : drink.brand}</span>}</div>;
 }

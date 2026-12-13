@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './authContext';
 import { supabase } from '../lib/supabase';
-import { authErrorMessage, MIN_PASSWORD_LENGTH, returnLinkError } from './authUtils';
+import { authErrorMessage, MIN_PASSWORD_LENGTH, PASSWORD_HELP, validPassword, returnLinkError } from './authUtils';
 import './Auth.css';
 
 export default function AuthReturn({ reset = false }: { reset?: boolean }) {
@@ -25,7 +25,7 @@ export default function AuthReturn({ reset = false }: { reset?: boolean }) {
   async function updatePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || !user || busy) return;
-    if (password.length < MIN_PASSWORD_LENGTH) { setError('Use at least 8 characters.'); return; }
+    if (!validPassword(password)) { setError(PASSWORD_HELP); return; }
     if (password !== repeat) { setError('The passwords do not match.'); return; }
     setBusy(true); setError(null);
     try {
@@ -42,14 +42,16 @@ export default function AuthReturn({ reset = false }: { reset?: boolean }) {
     <p className="auth-eyebrow">Your account</p>
     <h1 id="auth-return-title">{reset ? 'Choose a new password' : 'Confirming your email'}</h1>
     {loading ? <p role="status">Checking your email link…</p> : complete ? <>
-      <p className="auth-success" role="status">Password updated. You can now log in with your new password.</p><Link className="auth-primary" to="/login">Log in</Link>
+      <p className="auth-success" role="status">Password updated. You can now log in with your new password.</p>
     </> : problem || !user ? <>
       <p className="auth-error" role="alert">{problem ?? 'This link is missing, expired, or has already been used. Request a new email to continue.'}</p>
-      <Link className="auth-primary" to={reset ? '/forgot-password' : '/login'}>{reset ? 'Request a new reset link' : 'Log in or resend confirmation'}</Link>
+      {reset ? <Link className="auth-primary" to="/forgot-password">Request a new reset link</Link>
+        : <p className="auth-intro">Log in to request another confirmation email.</p>}
     </> : reset ? <form onSubmit={(event) => void updatePassword(event)} aria-busy={busy}>
       <p className="auth-intro">Use a password you haven’t used before.</p>
-      <label htmlFor="new-password">New password<input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={128} disabled={busy} /></label>
-      <label htmlFor="repeat-password">Confirm password<input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} required minLength={8} maxLength={128} disabled={busy} /></label>
+      <label htmlFor="new-password">New password<input id="new-password" aria-describedby="password-help" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={MIN_PASSWORD_LENGTH} maxLength={128} disabled={busy} /></label>
+      <small id="password-help">{PASSWORD_HELP}</small>
+      <label htmlFor="repeat-password">Confirm password<input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} required minLength={MIN_PASSWORD_LENGTH} maxLength={128} disabled={busy} /></label>
       {error && <p className="auth-error" role="alert">{error}</p>}
       <button className="auth-primary" type="submit" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
     </form> : <p role="status">Email confirmed. Opening your account…</p>}

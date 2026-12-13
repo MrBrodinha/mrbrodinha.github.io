@@ -1,10 +1,12 @@
 .site-header.brodle-site-header { padding: 22px 24px; }
 .brodle-site-header .site-header-inner { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); width: min(1120px, 100%); gap: 16px; }
+.brodle-site-header .site-header-inner > .account-controls { align-self: start; }
 .brodle-header-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; grid-column: 1; grid-row: 1; min-width: 0; }
 .brodle-site-header .brodle-menu-trigger { justify-self: start; min-height: 44px; color: var(--site-text); }
 .brodle-site-brand { grid-column: 2; grid-row: 1; min-width: 0; text-align: center; }
 .brodle-site-brand > a { display: inline-flex; align-items: center; justify-content: center; gap: 12px; color: #f8fafc; text-decoration: none; font-size: 1.9rem; font-weight: 800; line-height: 1.15; letter-spacing: -.045em; }
 .brodle-site-brand p { margin: 8px 0 0; color: var(--site-muted); font-size: .8rem; line-height: 1.5; }
+.brodle-brand-logo { display: block; width: 30px; height: 30px; object-fit: contain; filter: brightness(0) invert(1); }
 .brodle-site-shell { --brodle-sidebar-width: clamp(220px, 23vw, 280px); display: grid; grid-template-columns: 0px minmax(0, 1fr); min-height: 100svh; background: #0f111a; transition: grid-template-columns 280ms cubic-bezier(.2, .7, .2, 1); }
 .brodle-site-shell.is-menu-open { grid-template-columns: var(--brodle-sidebar-width) minmax(0, 1fr); }
 .brodle-site-shell > .site-layout { min-width: 0; }
@@ -38,6 +40,7 @@
   .brodle-menu-trigger > span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .brodle-site-brand > a { gap: 9px; font-size: 1.6rem; }
   .brodle-site-brand .brodle-mark { width: 36px; height: 36px; border-radius: 10px; }
+  .brodle-site-brand .brodle-brand-logo { width: 24px; height: 24px; }
   .brodle-site-brand p { font-size: .7rem; }
   .brodle-site-shell { --brodle-sidebar-width: min(240px, 44vw); }
   .brodle-page.brodle-sidebar-inner { padding: 16px 12px; }

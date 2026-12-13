@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/authContext';
 import { BEFORE_SITE_NAVIGATION } from '../layout/navigation';
 import { supabase } from '../../lib/supabase';
 import { validUsername } from '../../auth/authUtils';
 import { useRedbullAccess } from './useRedbullAccess';
-import { DRINK_COLUMNS, MAX_RATING, RATING_VALUES, normalizeRating, readDrink } from './redbullData';
+import { DRINK_COLUMNS, normalizeRating, readDrink, redbullLimitError, catalogBrands, matchesDrink } from './redbullData';
 import type { CreatedDrink, RedbullDrink, SavedEntry } from './redbullData';
 import AddDrinkForm from './AddDrinkForm';
-import DrinkImage from './DrinkImage';
+import DrinkCard from './DrinkCard';
+import DrinkDetails from './DrinkDetails';
 import './Redbull.css';
 
 type RatingRow = { user_id: string; redbull_id: string; rating: number; opinion: string; users: { username: string } | null };
@@ -36,20 +37,36 @@ export default function Redbull() {
 function RedbullAccess() {
   const { user, loading } = useAuth();
   const access = useRedbullAccess(user?.id);
-  if (supabase && !loading && user && access.allowed === true) return <RatingCatalog />;
   const checking = loading || Boolean(user && access.allowed === null && supabase);
+  const accessMessage = access.error || 'Verify your email to rate and add drinks. If you already have, your account may be restricted; contact the site owner.';
+  if (supabase) return <RatingCatalog canParticipate={Boolean(user && !loading && access.allowed === true)}
+    checkingAccess={checking} accessMessage={accessMessage} onCheckAccess={() => void access.check()} />;
   return <main className="redbull-page redbull-gate-page"><section className="redbull-access-card">
-    <p className="redbull-add-eyebrow">Private tasting club</p><h1>Red Bull Rater</h1>
-    {checking ? <p role="status">Checking access…</p> : !supabase ? <p role="alert">Red Bull is not configured yet. Please try again later.</p> : !user ? <><p>Log in with an invited account to browse and rate drinks.</p><Link className="save-button" to="/login?next=%2Fredbull">Log in</Link></> : <><p>{access.error || 'Your account does not have Red Bull access. The site owner can enable it for you.'}</p><button className="save-button" type="button" disabled={access.checking} onClick={() => void access.check()}>{access.checking ? 'Checking…' : 'Check access'}</button></>}
+    <p className="redbull-add-eyebrow">Community taste test</p><h1>Energy Drink Rater</h1>
+    <p role="alert">Energy Drink Rater is not configured yet. Please try again later.</p>
   </section></main>;
 }
 
-function RatingCatalog() {
+function RatingCatalog({ canParticipate, checkingAccess, accessMessage, onCheckAccess }: {
+  canParticipate: boolean; checkingAccess: boolean; accessMessage: string; onCheckAccess: () => void;
+}) {
   const { user, username, loading: authLoading } = useAuth();
   const [drinks, setDrinks] = useState<RedbullDrink[]>([]);
   const [drinksLoading, setDrinksLoading] = useState(true);
   const [drinksError, setDrinksError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [params, setParams] = useSearchParams();
+  const availableBrands = catalogBrands(drinks);
+  const requestedBrand = params.get('brand')?.trim().toLowerCase() ?? '';
+  const brandFilter = drinksLoading || availableBrands.some(brand => brand.toLowerCase() === requestedBrand) ? requestedBrand : '';
+  function setBrandFilter(brand: string) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (brand) next.set('brand', brand); else next.delete('brand');
+      return next;
+    }, { replace: true, preventScrollReset: true });
+  }
+  const [selectedDrinkId, setSelectedDrinkId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Record<string, SavedEntry>>({});
   const [savedState, setSavedState] = useState<Record<string, SavedEntry>>({});
   const [existingResultsByDrink, setExistingResultsByDrink] = useState<ExistingResultsByDrink>({});
@@ -64,8 +81,8 @@ function RatingCatalog() {
   const initialDraft = useRef(readDraft(user?.id));
   const alive = useRef(true);
   const loadingRequest = useRef(0);
-  const isAuthorized = Boolean(user && !authLoading && resultsLoaded);
-  const opinions = Object.fromEntries(Object.entries(entries).map(([key, entry]) => [key, entry.opinion]));
+  const catalogRequest = useRef<AbortController | null>(null);
+  const isAuthorized = Boolean(canParticipate && user && !authLoading && resultsLoaded);
   const getDrinkKey = (drink: RedbullDrink) => String(drink.id);
 
   useEffect(() => {
@@ -73,9 +90,13 @@ function RatingCatalog() {
     alive.current = true;
     return () => { alive.current = false; pending.current++; };
   }, []);
-  useEffect(() => {
+  const loadCatalog = useCallback(async () => {
+    catalogRequest.current?.abort();
     const controller = new AbortController();
-    const loadCatalog = async () => {
+    catalogRequest.current = controller;
+    setDrinksLoading(true);
+    setDrinksError(null);
+    try {
       const catalog: RedbullDrink[] = [];
       for (let start = 0; ; start += 500) {
         const { data, error } = await supabase!.from('redbull').select(DRINK_COLUMNS).order('name').order('id').range(start, start + 499).abortSignal(controller.signal);
@@ -83,13 +104,17 @@ function RatingCatalog() {
         catalog.push(...data.map(readDrink));
         if (data.length < 500) break;
       }
-      return catalog;
-    };
-    void loadCatalog().then((data) => { if (!controller.signal.aborted && alive.current) setDrinks(data); })
-      .catch(() => { if (!controller.signal.aborted && alive.current) setDrinksError('Failed to load the drink catalog. Please refresh to try again.'); })
-      .finally(() => { if (!controller.signal.aborted && alive.current) setDrinksLoading(false); });
-    return () => controller.abort();
+      if (!controller.signal.aborted && alive.current) setDrinks(catalog);
+    } catch {
+      if (!controller.signal.aborted && alive.current) setDrinksError('We couldn’t load the drinks. Please try again.');
+    } finally {
+      if (!controller.signal.aborted && alive.current) setDrinksLoading(false);
+    }
   }, []);
+  useEffect(() => {
+    void loadCatalog();
+    return () => catalogRequest.current?.abort();
+  }, [loadCatalog]);
 
   const changed = useCallback((key: string) => {
     const entry = entries[key] ?? { rating: '', opinion: '' };
@@ -142,7 +167,7 @@ function RatingCatalog() {
       setExistingResultsByDrink(next); setSavedState(baseline);
       setEntries(userId ? { ...baseline, ...initialDraft.current } : {});
       setResultsLoaded(true);
-    } catch { if (alive.current && request === loadingRequest.current) setResultsError('Unable to load ratings. Please try again.'); }
+    } catch { if (alive.current && request === loadingRequest.current) setResultsError('Reviews are temporarily unavailable.'); }
     finally { if (alive.current && request === loadingRequest.current) setIsLoadingResults(false); }
   }, [userId]);
   useEffect(() => {
@@ -172,12 +197,13 @@ function RatingCatalog() {
     setDrinks((previous) => [...previous.filter((drink) => drink.id !== result.drink.id), result.drink]);
     setEntries((previous) => ({ ...previous, [result.drink.id]: result.rating }));
     applySaved(result.drink.id, result.rating);
-    setAdding(false); setNewEntryDirty(false); setSearchQuery('');
+    setAdding(false); setNewEntryDirty(false); setSearchQuery(''); setBrandFilter('');
     setSaveMessage(`${result.drink.name} added. Your rating is saved.`);
   }
   async function deleteOwnRow(key: string) {
     const { data, error } = await supabase!.from('redbull_rating').delete().eq('user_id', user!.id).eq('redbull_id', key).select('redbull_id');
-    if (error || data.length !== 1) throw new Error('delete');
+    if (error) throw error;
+    if (data.length !== 1) throw new Error('delete');
     if (alive.current) applySaved(key, null);
   }
   async function saveRating(key: string) {
@@ -193,12 +219,13 @@ function RatingCatalog() {
         if (savedState[key]) await deleteOwnRow(key);
       } else {
         const { data, error } = await supabase.from('redbull_rating').upsert({ user_id: user.id, redbull_id: key, rating: entry.rating, opinion: entry.opinion }, { onConflict: 'user_id,redbull_id' }).select('redbull_id');
-        if (error || data.length !== 1) throw new Error('save');
+        if (error) throw error;
+        if (data.length !== 1) throw new Error('save');
         if (!alive.current) return;
         applySaved(key, entry);
       }
       if (alive.current) setSaveMessage('Drink saved!');
-    } catch { if (alive.current) setSaveMessage('Unable to save this rating. Your changes are kept; please try again.'); }
+    } catch (error) { if (alive.current) setSaveMessage(redbullLimitError(error) ?? 'Unable to save this rating. Your changes are kept; please try again.'); }
     finally { if (alive.current) setSavingState('IDLE'); }
   }
   async function deleteRating(key: string) {
@@ -207,7 +234,7 @@ function RatingCatalog() {
     try {
       await deleteOwnRow(key);
       if (alive.current) { setEntries((current) => { const next = { ...current }; delete next[key]; return next; }); setSaveMessage('Your rating was deleted.'); }
-    } catch { if (alive.current) setSaveMessage('Unable to delete your rating. Please try again.'); }
+    } catch (error) { if (alive.current) setSaveMessage(redbullLimitError(error) ?? 'Unable to delete your rating. Please try again.'); }
     finally { if (alive.current) setSavingState('IDLE'); }
   }
 
@@ -215,111 +242,65 @@ function RatingCatalog() {
     const key = getDrinkKey(drink);
     const values = Object.values(existingResultsByDrink[key] ?? {}).map((entry) => entry.rating).filter((rating): rating is number => rating !== '');
     return { drink, originalIndex, key, averageRating: values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null };
-  }).filter(({ drink }) => !searchQuery || `${drink.name} ${drink.flavor ?? ''}`.toLowerCase().includes(searchQuery.toLowerCase()))
+  }).filter(({ drink }) => matchesDrink(drink, searchQuery, brandFilter))
     .sort((a, b) => (b.averageRating ?? -1) - (a.averageRating ?? -1) || a.originalIndex - b.originalIndex);
 
+  const selectedDrink = drinks.find(drink => drink.id === selectedDrinkId);
+  const selectedRatings = Object.values(existingResultsByDrink[selectedDrinkId ?? ''] ?? {}).map(result => result.rating).filter((rating): rating is number => rating !== '');
+  const selectedAverage = selectedRatings.length ? selectedRatings.reduce((sum, score) => sum + score, 0) / selectedRatings.length : null;
+  const reviewAccess = !user ? <p className="drink-detail-hint">Only logged-in users can rate drinks or add opinions. Everyone can browse the reviews.</p>
+    : !canParticipate ? <p className="drink-detail-hint" role="status">{checkingAccess ? 'Checking your account…' : accessMessage}</p> : undefined;
+
   return (
-    <main className="redbull-page">
-      <header className="json-header">
-        <div className="hero-copy">
-          <p className="eyebrow">Taste test</p>
-          <h1>Red Bull<br />Rater</h1>
-          <p className="json-meta">{drinksLoading ? 'Loading catalog...' : drinksError || 'Rate every flavour, leave your verdict, and compare notes.'}</p>
-        </div>
-        <div className="control-panel">
+    <main className={`redbull-page${!user ? ' redbull-guest-page' : ''}`}>
+      <h1 className="energy-rater-page-title">Energy Drink Rater</h1>
+      <section className="catalog-toolbar" aria-label="Drink filters">
+        <div className={'catalog-filters' + (user ? ' has-action' : '')}>
           <div className="search-panel">
             <label htmlFor="search-drinks">Find a drink</label>
-            <input id="search-drinks" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search by name or flavour..." autoComplete="off" />
+            <input id="search-drinks" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search by name, flavour or brand..." autoComplete="off" />
           </div>
-          <div className="save-panel">
-            <button className="save-button redbull-add-toggle" type="button" disabled={adding || !isAuthorized || savingState !== 'IDLE'} onClick={() => setAdding(true)}>Add a drink</button>
+          <div className="search-panel drink-brand-filter">
+            <label htmlFor="filter-drink-brand">Drink brand</label>
+            <select id="filter-drink-brand" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
+              <option value="">All brands</option>
+              {availableBrands.map(brand => <option key={brand.toLowerCase()} value={brand.toLowerCase()}>{brand}</option>)}
+            </select>
           </div>
-          {isLoadingResults && <p className="save-status" role="status">Loading ratings…</p>}
-          {resultsError && <div className="redbull-results-error" role="alert"><p>{resultsError}</p><button className="save-button secondary" type="button" onClick={() => void loadResults()} disabled={isLoadingResults}>Try again</button></div>}
-          {saveMessage && <p className="save-status" role="status">{saveMessage}</p>}
-          {hasUnsavedChanges && <p className="save-status unsaved-status">You have unsaved changes.</p>}
-          {storageError && <p className="save-status" role="status">Draft could not be saved in this browser. Keep this tab open.</p>}
+          {user && <button className="save-button redbull-add-toggle" type="button" disabled={adding || !isAuthorized || savingState !== 'IDLE'} onClick={() => setAdding(true)}>Add a drink</button>}
         </div>
-      </header>
+        {!user && <p className="drink-detail-hint">Only logged-in users can rate drinks, add opinions or add drinks.</p>}
+        {user && !canParticipate && <div className="save-status" role="status">{checkingAccess ? 'Checking your account…' : <>{accessMessage} <button className="save-button secondary" type="button" onClick={onCheckAccess}>Check access</button></>}</div>}
+        {saveMessage && <p className="save-status" role="status">{saveMessage}</p>}
+        {hasUnsavedChanges && <p className="save-status unsaved-status">You have unsaved changes.</p>}
+        {storageError && <p className="save-status" role="status">Draft could not be saved in this browser. Keep this tab open.</p>}
+      </section>
 
-      {adding && user && <AddDrinkForm userId={user.id} onCreated={created} onClose={() => { setAdding(false); setNewEntryDirty(false); }} onDirty={setNewEntryDirty} />}
+      {adding && isAuthorized && user && <AddDrinkForm userId={user.id} onCreated={created} onClose={() => { setAdding(false); setNewEntryDirty(false); }} onDirty={setNewEntryDirty} />}
 
-      {!drinksLoading && !drinksError && (
-        <section className="catalog" aria-label="Red Bull drinks">
+        <section className="catalog" aria-label="Energy drinks" aria-busy={drinksLoading}>
+          <div className="catalog-heading"><h2>Explore drinks</h2>{!drinksLoading && !drinksError && <p role="status">{processedDrinks.length} {processedDrinks.length === 1 ? 'drink' : 'drinks'}{processedDrinks.length !== drinks.length ? ` of ${drinks.length}` : ''}</p>}</div>
+          {resultsError && <div className="redbull-results-error catalog-review-notice" role="alert"><p>{resultsError}</p><button className="save-button secondary" type="button" onClick={() => void loadResults()} disabled={isLoadingResults}>Retry reviews</button></div>}
+          {isLoadingResults && <p className="catalog-loading" role="status">Loading reviews…</p>}
+          {drinksLoading ? <p className="catalog-loading" role="status">Loading drinks…</p>
+            : drinksError ? <div className="catalog-error" role="alert"><p>{drinksError}</p><button type="button" className="save-button" onClick={() => void loadCatalog()}>Try again</button></div>
+              : <>
           <div className="drinks-grid">
-          {processedDrinks.map(({ drink, originalIndex, key, averageRating }) => {
-            const currentRating = entries[key]?.rating ?? '';
-            const currentOpinion = opinions[key] || '';
-
-            const hasChanges = changed(key);
-
-            const isSavingThis = savingState === key;
-
-          return (
-            <article className="drink-card" key={key}>
-              <DrinkImage drink={drink} />
-              <div className="drink-content">
-                <p className="drink-flavor">{drink.flavor || 'Unknown flavour'}</p>
-                <h2>{drink.name}</h2>
-                {averageRating !== null && <p className="drink-average">Average: {averageRating.toFixed(1)} / {MAX_RATING}</p>}
-                {hasChanges && <span className="unsaved-badge">Unsaved</span>}
-
-                <ul className="existing-results-list" aria-label={`Existing results for ${drink.name}`}>
-                  {Object.entries(existingResultsByDrink[key] ?? {}).map(([userId, result]) => <li key={userId}>
-                    <strong>{result.username}</strong><span>Rating: {result.rating === '' ? '–' : result.rating} / {MAX_RATING}</span><span>Opinion: {result.opinion || '–'}</span>
-                  </li>)}
-                  {!Object.keys(existingResultsByDrink[key] ?? {}).length && <li>No ratings yet.</li>}
-                </ul>
-                <div className="rating-group"><div className="rating-heading"><p className="field-label">Your rating</p>
-                  {currentRating !== '' && <button type="button" className="clear-rating-button" onClick={() => clearRating(drink)} disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults}>Clear</button>}
-                </div><div className="rating-row" role="group" aria-label={`Rating for ${drink.name}`}>
-                  {RATING_VALUES.map((score) => (
-                    <button
-                      key={score}
-                      type="button"
-                      className={currentRating !== '' && score <= currentRating ? 'rating-button active' : 'rating-button'}
-                      onClick={() => updateRating(drink, score)}
-                      aria-label={`Rate ${drink.name} ${score} out of ${MAX_RATING}`}
-                      aria-pressed={currentRating === score}
-                      disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults}
-                    >
-                      {score}
-                    </button>
-                  ))}
-                </div></div>
-                <label className="field-label" htmlFor={`opinion-${originalIndex}`}>Your opinion</label>
-                <textarea
-                  id={`opinion-${originalIndex}`}
-                  className="opinion-input"
-                  value={currentOpinion}
-                  onChange={(event) => updateOpinion(drink, event.target.value)}
-                  rows={3}
-                  maxLength={2000}
-                  placeholder="Write your opinion..."
-                  disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults}
-                />
-
-                {savedState[key] && <button type="button" className="clear-rating-button delete-own-rating" disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults} onClick={() => void deleteRating(key)}>Delete my rating</button>}
-                <div className="card-actions">
-                  {drink.url && <a className="drink-link" href={drink.url} target="_blank" rel="noopener noreferrer">Visit source</a>}
-                  <button
-                    className="save-button card-save"
-                    type="button"
-                    onClick={() => saveRating(key)}
-                    disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults || !hasChanges}
-                  >
-                    {isSavingThis ? 'Saving...' : 'Save drink'}
-                  </button>
-                </div>
-
-              </div>
-            </article>
-          );
-          })}
-          {processedDrinks.length === 0 && <p className="empty-state">No drinks match “{searchQuery}”.</p>}
+          {processedDrinks.map(({ drink, key, averageRating }) => <DrinkCard key={key} drink={drink} average={averageRating}
+            ratingState={!resultsLoaded ? resultsError ? 'unavailable' : 'loading' : undefined}
+            onOpen={() => { setSaveMessage(''); setSelectedDrinkId(key); }} />)}
+          {processedDrinks.length === 0 && <div className="empty-state"><p>{drinks.length ? 'No drinks match your search and brand filter.' : 'No drinks have been added yet.'}</p>{drinks.length > 0 && <button className="save-button secondary" type="button" onClick={() => { setSearchQuery(''); setBrandFilter(''); }}>Clear filters</button>}</div>}
           </div>
+          </>}
         </section>
-      )}
+      {selectedDrink && <DrinkDetails key={selectedDrink.id} drink={selectedDrink} average={selectedAverage}
+        entry={entries[selectedDrink.id] ?? { rating: '', opinion: '' }} results={existingResultsByDrink[selectedDrink.id] ?? {}}
+        saved={Boolean(savedState[selectedDrink.id])} dirty={changed(selectedDrink.id)}
+        disabled={!isAuthorized || savingState !== 'IDLE' || isLoadingResults} saving={savingState !== 'IDLE'} loading={isLoadingResults}
+        error={resultsError} message={saveMessage} storageError={storageError}
+        reviewAccess={reviewAccess}
+        onClose={() => setSelectedDrinkId(null)} onRating={score => updateRating(selectedDrink, score)} onOpinion={opinion => updateOpinion(selectedDrink, opinion)}
+        onClear={() => clearRating(selectedDrink)} onSave={() => void saveRating(selectedDrink.id)} onDelete={() => void deleteRating(selectedDrink.id)} onRetry={() => void loadResults()} />}
     </main>
   );
 }

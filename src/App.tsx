@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import Home from './components/home/Home';
 import { AuthProvider } from './auth/AuthProvider';
 import SiteLayout from './components/layout/SiteLayout';
@@ -10,7 +10,6 @@ const Redbull = lazy(() => import('./components/redbull/Redbull'));
 const AuthPage = lazy(() => import('./auth/AuthPage'));
 const AuthReturn = lazy(() => import('./auth/AuthReturn'));
 const AccountPage = lazy(() => import('./auth/AccountPage'));
-const Mvg = lazy(() => import('./components/mvg/Mvg'));
 const CrazyWildlife = lazy(() => import('./components/wildlife/CrazyWildlife'));
 const Brodle = lazy(() => import('./components/brodle/Brodle'));
 const MyMelodies = lazy(() => import('./components/brodle/library/MyMelodies'));
@@ -20,6 +19,11 @@ const OfficialMelodyStudio = lazy(() => import('./components/brodle/creator/Melo
 const Testing = lazy(() => import('./components/testing/Testing'));
 const TestingNotFound = lazy(() => import('./components/testing/TestingNotFound'));
 const MelodyStudio = lazy(() => import('./components/testing/sheet-editor/MelodyStudio'));
+
+function LegacyEnergyRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/energy-drinks', search, hash }} replace />;
+}
 
 function App() {
   return (
@@ -33,10 +37,11 @@ function App() {
           <Route path="/account" element={<AccountPage />} />
           <Route path="/auth/callback" element={<AuthReturn />} />
           <Route path="/auth/reset-password" element={<AuthReturn reset />} />
-          <Route path="/mvg" element={<Mvg />} />
+          <Route path="/mvg" element={<Navigate to="/?section=mvg" replace />} />
           <Route path="/crazy-wildlife" element={<CrazyWildlife />} />
           <Route path="/CrazyWildlife/*" element={<Navigate to="/crazy-wildlife" replace />} />
-          <Route path="/redbull/*" element={<Redbull />} />
+          <Route path="/energy-drinks" element={<Redbull />} />
+          <Route path="/redbull/*" element={<LegacyEnergyRedirect />} />
           <Route path="/testing" element={<TestingAccess />}>
             <Route index element={<Testing />} />
             <Route path="sheet-editor" element={<MelodyStudio />} />

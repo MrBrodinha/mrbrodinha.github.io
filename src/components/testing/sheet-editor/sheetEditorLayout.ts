@@ -2,6 +2,18 @@ import { legalCut } from './sheetEditorNotation';
 import { timedEvents, totalTicks, MEASURE_TICKS, TICKS_PER_BEAT, measureTicks } from './sheetEditorModel';
 import type { ScoreEvent } from './sheetEditorModel';
 
+export function notePaddingForBounds(fragments: readonly { row: number; start: number; left: number; right: number; rest?: boolean }[], padding: number) {
+  let overlap = 0;
+  const sorted = [...fragments].sort((a, b) => a.row - b.row || a.start - b.start);
+  for (let index = 1; index < sorted.length; index++) {
+    const previous = sorted[index - 1], current = sorted[index];
+    if (previous.row === current.row) overlap = Math.max(overlap, previous.right + (current.rest ? .5 : 3) - current.left);
+  }
+  // Only expand spacing when measured symbols actually collide. Native rest
+  // spacing is fixed by the engraver, so do not inflate note padding for it.
+  return overlap > .5 ? Math.max(Math.ceil(padding * 1.5), padding + Math.ceil(overlap) + 4) : padding;
+}
+
 // Pack complete measures first. Oversized measures continue at beat/event
 // boundaries; a visual break never adds a musical bar or changes the score.
 export function rowStarts(

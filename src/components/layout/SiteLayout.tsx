@@ -19,7 +19,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
   useEffect(() => { setMenuOpen(false); }, [pathname, search]);
   const brodle = pathname === '/brodle' || pathname.startsWith('/brodle/');
   const mvg = /^\/mvg\/?$/i.test(pathname);
-  const light = mvg || pathname.startsWith('/redbull');
+  const light = mvg;
   function beforeNavigation(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
@@ -31,7 +31,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
   const page = <div className={'principal site-layout' + (light ? ' site-layout-light' : '') + (home ? ' site-layout-home' : '')} onClickCapture={brodle ? undefined : beforeNavigation}>
     {!mvg && <SiteHeader home={home} light={light} brodle={brodle} brodleMenu={{ menuId, menuOpen, onToggleMenu: () => setMenuOpen((previous) => !previous) }} />}
     <div className="site-content">{children}</div>
-    {!mvg && <SiteFooter brodle={brodle} />}
+    {!mvg && <SiteFooter brodle={brodle} home={home} />}
   </div>;
   return brodle ? <div className={'brodle-site-shell' + (menuOpen ? ' is-menu-open' : '')} onClickCapture={beforeNavigation}>
     <BrodleSideMenu id={menuId} open={menuOpen} onClose={closeMenu} />

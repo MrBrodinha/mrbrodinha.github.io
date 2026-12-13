@@ -23,6 +23,7 @@ import {
   totalTicks,
   eventTicks,
   NOTE_VALUES,
+  NOTE_DURATIONS,
   NOTE_TICKS,
   MAX_EVENTS,
   TUPLET_RATIOS,
@@ -560,17 +561,18 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
         !event ||
         !staff ||
         event.tuplet ||
-        !NOTE_VALUES.includes(action.duration as (typeof NOTE_VALUES)[number])
+        !NOTE_DURATIONS.includes(action.duration)
       )
         return state;
       return resizeEvent(state, staff, {
         ...(action.type === 'rest-value' ? withTones(event, []) : event),
         duration: action.duration,
+        ...(action.duration === 'thirty-second' ? { dotted: false } : {}),
         ...(!eventTones(event).length || action.type === 'rest-value' ? { authored: true } : {}),
       });
     }
     case 'entry-dot':
-      return state.mode === 'place' ? { ...state, dotted: action.value } : state;
+      return state.mode === 'place' && state.duration !== 'thirty-second' ? { ...state, dotted: action.value } : state;
     case 'entry-staccato':
       return state.mode === 'place' ? { ...state, staccato: action.value } : state;
     case 'staccato': {
@@ -731,7 +733,10 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
       };
     }
     case 'tool':
-      return state.mode !== 'place' ? state : { ...state, duration: action.duration };
+      return state.mode !== 'place' || !NOTE_DURATIONS.includes(action.duration) ? state : {
+        ...state, duration: action.duration,
+        dotted: action.duration === 'thirty-second' ? false : state.dotted,
+      };
     case 'entry-accidental':
       return state.mode !== 'place' || ![-1, 0, 1, 'key'].includes(action.value) ? state : { ...state, accidental: action.value };
     case 'caret': {
@@ -896,12 +901,13 @@ export function scoreReducer(state: ScoreState, action: Action): ScoreState {
         if (
           !singleton ||
           action.action.id !== ref?.eventId ||
-          !NOTE_VALUES.includes(action.action.duration as (typeof NOTE_VALUES)[number])
+          !NOTE_DURATIONS.includes(action.action.duration)
         )
           return state;
         const event = staff.events.find((e) => e.id === ref.eventId);
         return event && !event.tuplet
-          ? resizeEvent(state, staff, { ...event, duration: action.action.duration })
+          ? resizeEvent(state, staff, { ...event, duration: action.action.duration,
+            ...(action.action.duration === 'thirty-second' ? { dotted: false } : {}) })
           : state;
       }
       let partAction = action.action;

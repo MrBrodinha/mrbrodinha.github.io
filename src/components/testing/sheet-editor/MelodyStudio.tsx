@@ -35,7 +35,7 @@ function MelodyStudio({ owner, previousDraft }: { owner: string | null; previous
   const inTesting = pathname.startsWith('/testing');
   return <SheetEditor key={cloud.revision+':'+track} initialSession={sessions.current[track] ?? studioSession(cloud.draft.document[track])}
     onSessionChange={onSessionChange} gameMelody={track === 'main'} labelledBy={'studio-track-'+track} readOnly={cloud.loading || cloud.locked || cloud.submitting}
-    backTo={inTesting ? '/testing' : '/brodle'} backLabel={inTesting ? 'Testing' : 'Brodle'}>
+    backTo={inTesting ? '/testing' : null} backLabel="Testing">
     <section className="studio-composition" aria-label="Melody details">
       <div className="studio-metadata">
         <label htmlFor="studio-title">Title<input id="studio-title" maxLength={160} autoComplete="off" value={cloud.draft.title} disabled={cloud.loading || cloud.locked || cloud.submitting} onChange={event => cloud.updateDraft(previous => ({ ...previous, title: event.target.value }))} placeholder="Name your melody" /></label>
@@ -47,7 +47,7 @@ function MelodyStudio({ owner, previousDraft }: { owner: string | null; previous
           {owner ? <>
             <button type="button" disabled={!cloud.dirty || cloud.locked || cloud.loading || cloud.saving || cloud.submitting || cloud.conflict} onClick={() => void cloud.save()}>Save now</button>
             <button type="button" className="studio-submit" aria-label="Submit for review" data-tooltip="For future Brodles" aria-description="For future Brodles" disabled={cloud.locked || cloud.loading || cloud.saving || cloud.submitting || cloud.conflict || Boolean(cloud.issue)} onClick={() => void cloud.submit()}>Submit for review</button>
-          </> : <Link to={'/login?next='+encodeURIComponent(pathname)}>Log in to save to your account</Link>}
+          </> : <span className="studio-save-help">Only logged-in users can save melodies to their account.</span>}
         </div>
       </div>
       {cloud.record?.review_note && <p className="studio-review"><strong>Review from the administrator</strong><br />{cloud.record.review_note}</p>}
